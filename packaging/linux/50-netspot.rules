@@ -1,0 +1,8 @@
+// Lets any active local user restart the NetSpot helper from the app (Settings > Restart Service).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "netspot-helper.service" &&
+        subject.active && subject.local) {
+        return polkit.Result.YES;
+    }
+});

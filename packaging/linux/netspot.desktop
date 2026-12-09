@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NetSpot
+GenericName=Wi-Fi internet sharing
+Comment=Connect to a NetSpot hotspot and use it in every app
+Exec=/opt/netspot/bin/netspot
+Icon=netspot
+Terminal=false
+Categories=Network;
+StartupWMClass=com-wansaw-netapp-desktop-MainKt

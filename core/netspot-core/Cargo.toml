@@ -1,0 +1,46 @@
+[package]
+name = "netspot-core"
+version = "1.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "NetSpot host engine: userspace WireGuard server, SOCKS5/HTTP proxy, ad blocking"
+
+[lib]
+name = "netspot_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+jni = ["dep:jni"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+boringtun = { version = "0.6.0", default-features = false }
+bytes = "1"
+getrandom = "0.2"
+hashbrown = "0.14"
+netspot-proto = { path = "../netspot-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+simple-dns = "0.5"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "io-util", "time"] }
+tracing = "0.1"
+jni = { version = "0.21", optional = true }
+
+[dependencies.smoltcp]
+version = "0.10"
+default-features = false
+features = [
+    "socket", "socket-tcp", "socket-udp", "std", "proto-ipv4", "proto-ipv4-fragmentation",
+    "proto-ipv6", "fragmentation-buffer-size-65536", "assembler-max-segment-count-32", "log",
+    "medium-ip",
+]
+
+[dependencies.tokio-rustls]
+version = "0.26"
+default-features = false
+features = ["ring", "tls12"]
+
+[dependencies.webpki-roots]
+version = "1"
