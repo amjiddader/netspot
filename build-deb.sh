@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
+# Usage: ./build-deb.sh [version]      (default: netspot.versionName from gradle.properties)
 # Builds build/netspot_<version>_amd64.deb : the Compose desktop app, the Rust helper and the systemd service.
 # Needs: JDK 17, Rust (cargo), dpkg-deb, fakeroot. No internet access is needed beyond the first Gradle/Cargo download.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=$(grep '^netspot.versionName=' gradle.properties | cut -d= -f2)
+VERSION=${1:-$(grep '^netspot.versionName=' gradle.properties | cut -d= -f2)}
+VERSION=${VERSION#v}
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "version must look like 1.2.3 (got '$VERSION')" >&2; exit 1; }
 ARCH=amd64
 STAGE=build/deb/stage
 OUT=build/netspot_${VERSION}_${ARCH}.deb
 
 echo "==> Rust helper"
-(cd core && cargo build --release -p netspot-helper)
+(cd core && NETSPOT_VERSION="$VERSION" cargo build --release -p netspot-helper)
 
 echo "==> Desktop app image"
-./gradlew --no-daemon -q :desktopApp:createDistributable
+./gradlew --no-daemon -q -Pnetspot.versionName="$VERSION" :desktopApp:createDistributable
 
 APP=desktopApp/build/compose/binaries/main/app/netspot
 [ -x "$APP/bin/netspot" ] || { echo "app image not found at $APP" >&2; exit 1; }

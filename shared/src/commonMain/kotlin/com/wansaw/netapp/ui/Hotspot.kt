@@ -44,6 +44,7 @@ import com.composables.icons.lucide.Wifi
 import com.composables.icons.lucide.Power
 import com.composables.icons.lucide.Radio
 import com.wansaw.netapp.HostController
+import com.wansaw.netapp.HostMethod
 import com.wansaw.netapp.HostOptions
 import com.wansaw.netapp.Platform
 import com.wansaw.netapp.bool
@@ -67,15 +68,30 @@ private val modes = listOf(
 fun HotspotScreen(p: Platform, host: HostController, wide: Boolean, onCopy: (String) -> Unit) {
     val st by host.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val methods = host.methods
+    val firstOk = methods.indexOfFirst { it.supported }.coerceAtLeast(0)
+    var methodIdx by remember {
+        val saved = methods.indexOfFirst { it.id == p.prefs.get("host.method", "") }
+        mutableStateOf(if (saved >= 0 && methods[saved].supported) saved else firstOk)
+    }
+    val method = methods[methodIdx]
+
     var mode by remember { mutableStateOf(p.prefs.get("host.mode", "auto")) }
     var port by remember { mutableStateOf(p.prefs.get("host.port", "4146")) }
-    var ssid by remember { mutableStateOf(p.prefs.get("host.ssid", "").ifEmpty { host.defaultSsid }) }
-    var pass by remember { mutableStateOf(p.prefs.get("host.pass", "")) }
     var band by remember { mutableStateOf(p.prefs.int("host.band", 0)) }
+    // Each type keeps its own name and password, so switching types never loses what you typed.
+    var ssid by remember(method.id) { mutableStateOf(p.prefs.get("host.${method.id}.ssid", "").ifEmpty { host.defaultSsid.take(32 - method.ssidPrefix.length) }) }
+    var pass by remember(method.id) {
+        val saved = p.prefs.get("host.${method.id}.pass", "")
+        val first = if (method.needsPassword && saved.isEmpty() && !p.prefs.get("host.${method.id}.seen", "").equals("1")) host.suggestPassword() else saved
+        if (first != saved) p.prefs.put("host.${method.id}.pass", first)
+        mutableStateOf(first)
+    }
     var portError by remember { mutableStateOf<String?>(null) }
     var ssidError by remember { mutableStateOf<String?>(null) }
     var passError by remember { mutableStateOf<String?>(null) }
     val locked = st.running || st.starting
+    val maxName = 32 - method.ssidPrefix.length
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(if (wide) 0.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Hero(st.running)
@@ -84,9 +100,9 @@ fun HotspotScreen(p: Platform, host: HostController, wide: Boolean, onCopy: (Str
             if (st.running) NS.success else NS.text2, dot = true,
         )
         if (st.error.isNotEmpty()) T(st.error, 13, NS.error)
+        if (st.notice.isNotEmpty()) T(st.notice, 13, NS.accent)
 
-        val shown = st.running
-        if (shown) {
+        if (st.running) {
             NsCard(Modifier.fillMaxWidth(), selected = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CardTitle("Connect a device", "Scan this code with NetSpot on a laptop, or join the network by hand")
@@ -109,14 +125,31 @@ fun HotspotScreen(p: Platform, host: HostController, wide: Boolean, onCopy: (Str
 
         NsCard(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Dropdown(
+                    "Hotspot Type", methods.map { it.title }, methodIdx,
+                    { if (!locked && methods[it].supported) { methodIdx = it; p.prefs.put("host.method", methods[it].id); ssidError = null; passError = null } },
+                    isEnabled = { methods[it].supported },
+                    subtitle = { if (methods[it].supported) methods[it].caption else methods[it].reason },
+                )
+                T(host.androidInfo, 12, NS.text2)
                 Dropdown("Mode", modes.map { it.first }, modes.indexOfFirst { it.second == mode }.coerceAtLeast(0), { if (!locked) { mode = modes[it].second; p.prefs.put("host.mode", mode) } })
                 Field("Port", port, { if (!locked) port = it.filter(Char::isDigit).take(5) }, enabled = !locked, numeric = true, leading = Lucide.Hash, error = portError)
-                Field("Network Name (SSID)", ssid, { if (!locked) ssid = it.take(32) }, enabled = !locked && host.canSetSsid, leading = Lucide.Smartphone, error = ssidError,
-                    placeholder = if (host.canSetSsid) "" else "Chosen by Android")
-                Field("Password", pass, { if (!locked) pass = it.take(63) }, enabled = !locked && host.canSetSsid, secret = true, leading = Lucide.Lock,
-                    placeholder = if (host.canSetSsid) "None (open network)" else "Chosen by Android", error = passError)
-                if (!host.canSetSsid) T("This Android version picks the network name and password itself. NetSpot shows them after you start.", 12, NS.text2)
-                if (host.canSetSsid) {
+                Field(
+                    if (method.ssidPrefix.isEmpty()) "Network Name (SSID)" else "Network Name (starts with ${method.ssidPrefix})",
+                    ssid, { if (!locked) ssid = it.filter { c -> c.code in 32..126 }.take(maxName) },
+                    enabled = !locked && method.custom, leading = Lucide.Smartphone, error = ssidError,
+                    placeholder = if (method.custom) "" else "Chosen by Android",
+                )
+                if (method.ssidPrefix.isNotEmpty() && ssid.isNotEmpty()) T("Full name: ${method.ssidPrefix}$ssid", 12, NS.text2)
+                Field(
+                    "Password", pass, { if (!locked) pass = it.filter { c -> c.code in 32..126 }.take(63) },
+                    enabled = !locked && method.custom, secret = true, leading = Lucide.Lock,
+                    placeholder = if (!method.custom) "Chosen by Android" else if (method.needsPassword) "8 to 63 characters" else "None (open network)",
+                    error = passError,
+                )
+                if (!method.custom) T("Android makes a new name and password every time sharing starts. NetSpot shows them, with a QR code, once it is running.", 12, NS.text2)
+                if (method.custom && !method.needsPassword) T("Leave the password empty for an open network. Anyone nearby could then use your data.", 12, NS.text2)
+                if (method.hasBand) {
                     T("Band", 12, NS.text2)
                     Segmented(listOf("Auto", "2.4G", "5G"), band, { if (!locked) { band = it; p.prefs.put("host.band", it.toString()) } })
                 }
@@ -130,11 +163,21 @@ fun HotspotScreen(p: Platform, host: HostController, wide: Boolean, onCopy: (Str
             if (st.running) { scope.launch { host.stop() }; return@PrimaryButton }
             val portNum = port.toIntOrNull()
             portError = if (portNum == null || portNum !in 1024..65535) "Use a port from 1024 to 65535" else null
-            ssidError = if (host.canSetSsid && ssid.isBlank()) "Enter a network name" else null
-            passError = if (host.canSetSsid && pass.isNotEmpty() && pass.length !in 8..63) "Use 8 to 63 characters, or leave empty for an open network" else null
+            ssidError = if (method.custom && ssid.isBlank()) "Enter a network name" else null
+            passError = when {
+                !method.custom -> null
+                method.needsPassword && pass.length !in 8..63 -> "Use 8 to 63 characters"
+                pass.isNotEmpty() && pass.length !in 8..63 -> "Use 8 to 63 characters, or leave empty for an open network"
+                else -> null
+            }
             if (portError != null || ssidError != null || passError != null) return@PrimaryButton
-            p.prefs.put("host.port", port); p.prefs.put("host.ssid", ssid); p.prefs.put("host.pass", pass)
-            scope.launch { host.start(HostOptions(mode, portNum!!, ssid.trim(), pass, band, p.prefs.bool("ads.enabled", true), p.prefs.enabledListUrls())) }
+            p.prefs.put("host.port", port); p.prefs.put("host.method", method.id)
+            if (method.custom) {
+                p.prefs.put("host.${method.id}.ssid", ssid); p.prefs.put("host.${method.id}.pass", pass); p.prefs.put("host.${method.id}.seen", "1")
+            }
+            scope.launch {
+                host.start(HostOptions(method.id, mode, portNum!!, ssid.trim(), pass, band, p.prefs.bool("ads.enabled", true), p.prefs.enabledListUrls()))
+            }
         }
         Spacer(Modifier.height(8.dp))
     }

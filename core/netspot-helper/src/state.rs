@@ -51,7 +51,7 @@ impl Active {
             tx: self.counters.tx.load(Ordering::Relaxed),
             ttl,
             hop_limit,
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::VERSION.into(),
         }
     }
 }

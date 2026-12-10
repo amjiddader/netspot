@@ -112,9 +112,10 @@ Top to bottom:
 
 1. **Hero:** the logo mark with concentric cyan ripples around a central Wi-Fi icon. The ripples animate while sharing.
 2. **Status chip** under the hero: `Ready to Share • 0 Devices Connected`, or `Sharing • N Devices Connected` in green.
+3. **Hotspot Type** dropdown above Mode (Android). Three types: `Custom name and password` (Android 16 QPR1 and newer), `Wi-Fi Direct` (Android 10 and newer; name starts with `DIRECT-NS-`, password required) and `Android picks name and password` (every phone). Types the phone cannot do are shown grayed out with the reason and cannot be picked. The choice is remembered, and each type remembers its own name and password. Wi-Fi Direct gets a generated 10-character password the first time, which the user can change.
 3. **Mode** dropdown. Default `Auto (WireGuard + SOCKS5 + HTTP)`, which serves WireGuard (UDP) and SOCKS5 and HTTP (TCP) on the one port number. Other options are single protocols. WebSocket was dropped from v1.
 4. **Port** field with a `123` icon. Default `4146`.
-5. **Network Name (SSID)** field with a phone icon. Example `Galaxy S22 Ultra`. Read-only where the OS does not allow setting it.
+5. **Network Name (SSID)** field with a phone icon. Example `Galaxy S22 Ultra`. Read-only (placeholder `Chosen by Android`) for the type where Android picks the name. For Wi-Fi Direct a caption shows the full name including the `DIRECT-NS-` prefix.
 6. **Password** field with a lock icon. `None` is allowed where the OS supports an open hotspot.
 7. **Band** segmented control: `Auto`, `2.4G`, `5G`.
 8. Primary pill button `START HOTSPOT`, which becomes `STOP HOTSPOT` while running.

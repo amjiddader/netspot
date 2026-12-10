@@ -8,13 +8,21 @@ Share your phone's internet over Wi-Fi, and use it on a Linux computer in every 
 
 Free and open source, by [Wansaw](https://wansaw.com).
 
+## Release on GitHub
+
+Actions tab > **Build all and release** > Run workflow > enter the version (for example `1.2.0`). It builds the APK and the
+DEB with that version, then publishes the release `v1.2.0` with both files. The version appears in the Android app info,
+the app's Settings screen, the helper service and the `.deb` package. `Build APK` and `Build DEB` can also be run alone.
+Windows is not built yet.
+
 ## Build the Android APK
 
 Needs: JDK 17, Android SDK with platform 37 and NDK (Android Studio: SDK Manager), Rust with `cargo`.
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-./gradlew :androidApp:assembleRelease
+./gradlew :androidApp:assembleRelease                       # version from gradle.properties
+./gradlew -Pnetspot.versionName=1.2.0 :androidApp:assembleRelease   # or pick one
 ```
 
 Result: `androidApp/build/outputs/apk/release/androidApp-release.apk` (one universal APK, arm64, armv7 and x86_64).
@@ -28,7 +36,8 @@ so anyone can build an identical, installable app. Install over a previous build
 Needs: JDK 17, Rust with `cargo`, `dpkg-deb`, `fakeroot`.
 
 ```bash
-./build-deb.sh
+./build-deb.sh            # version from gradle.properties
+./build-deb.sh 1.2.0      # or pick one
 ```
 
 Result: `build/netspot_1.0.0_amd64.deb`. Install and start:
@@ -44,8 +53,10 @@ creates the tunnel and sets routes and DNS. The app itself never runs as root. N
 
 ## Use it
 
-1. Phone: open NetSpot, tap **START HOTSPOT**. Android 16 QPR1 and newer let you choose the name and an open network.
-   Older versions pick a name and password; NetSpot shows them with a QR code.
+1. Phone: open NetSpot, pick a **Hotspot Type** and tap **START HOTSPOT**. `Custom name and password` needs Android 16 QPR1 or newer.
+   `Wi-Fi Direct` works on Android 10 and newer with your own password (the name starts with `DIRECT-NS-`).
+   `Android picks name and password` works everywhere. Types your phone cannot do are grayed out. NetSpot shows the final
+   name and password with a QR code.
 2. Computer: open NetSpot, pick the phone's network, enter the password, tap **CONNECT & OPTIMIZE**.
 
 ## Layout

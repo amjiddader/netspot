@@ -1,0 +1,70 @@
+name: Build APK
+
+# Run by hand (Actions > Build APK > Run workflow) or called by build_all.yaml.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, for example 1.2.3 (a leading v is ignored)"
+        required: true
+        default: "1.0.0"
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version
+        id: v
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          V="${INPUT#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "::error::version must look like 1.2.3 (got '$INPUT')"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK pieces
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.16248370" > /dev/null
+
+      - name: Build and sign APK
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: ./gradlew --no-daemon -Pnetspot.versionName="$VERSION" :androidApp:assembleRelease
+
+      - name: Name the file
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: cp androidApp/build/outputs/apk/release/androidApp-release.apk "NetSpot-$VERSION.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netspot-apk
+          path: NetSpot-${{ steps.v.outputs.version }}.apk
+          if-no-files-found: error

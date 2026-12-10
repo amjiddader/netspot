@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.POST_NOTIFICATIONS) }
             else add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-        val platform = Platform(isDesktop = false, prefs = app.prefs, host = app.host, client = null)
+        val platform = Platform(isDesktop = false, prefs = app.prefs, host = app.host, client = null, appVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "")
         setContent {
             // Ask when the app opens so the system dialog never interrupts Start Hotspot.
             androidx.compose.runtime.LaunchedEffect(Unit) { askPermissions.launch(needed.toTypedArray()) }

@@ -40,7 +40,7 @@ fun main() = application {
     val home = System.getProperty("user.home")
     val prefs = remember { FilePrefs(File(home, ".config/netspot/settings.properties")) }
     val client = remember { HelperClient() }
-    val platform = remember { Platform(isDesktop = true, prefs = prefs, host = null, client = client) }
+    val platform = remember { Platform(isDesktop = true, prefs = prefs, host = null, client = client, appVersion = System.getProperty("netspot.version") ?: "dev") }
     LaunchedEffect(Unit) { client.poll() }
 
     // Auto-Connect: once per app run, when the Wi-Fi we are on is the one the user marked.

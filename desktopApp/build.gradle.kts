@@ -15,6 +15,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.wansaw.netapp.desktop.MainKt"
+        jvmArgs += "-Dnetspot.version=${providers.gradleProperty("netspot.versionName").get()}"
         nativeDistributions {
             packageName = "netspot"
             packageVersion = providers.gradleProperty("netspot.versionName").get()

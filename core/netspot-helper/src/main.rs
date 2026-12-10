@@ -26,6 +26,12 @@ use tun2proxy::CancellationToken;
 
 use state::Active;
 
+/// Set by `NETSPOT_VERSION=1.2.3 cargo build` (build-deb.sh and the CI do this); falls back to Cargo.toml.
+pub const VERSION: &str = match option_env!("NETSPOT_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 const SOCKET: &str = "/run/netspot/helper.sock";
 /// Development only: `NETSPOT_DEV_SOCKET=/tmp/x.sock netspot-helper` runs without root (scan and status work, connecting does not).
 const DEV_SOCKET_ENV: &str = "NETSPOT_DEV_SOCKET";
@@ -126,7 +132,7 @@ async fn main() {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666));
     }
-    tracing::info!("netspot-helper {} ready", env!("CARGO_PKG_VERSION"));
+    tracing::info!("netspot-helper {} ready", VERSION);
 
     let app = Arc::new(App { active: Mutex::new(None) });
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
@@ -188,7 +194,7 @@ async fn handle(cmd: Cmd, app: &Arc<App>) -> Result<Value> {
                     v["ok"] = json!(true);
                     v
                 }
-                None => json!({"ok": true, "connected": false, "version": env!("CARGO_PKG_VERSION"),
+                None => json!({"ok": true, "connected": false, "version": VERSION,
                                "ssid": wifi_linux::current_ssid().await.unwrap_or_default()}),
             })
         }

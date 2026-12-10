@@ -29,12 +29,48 @@ import kotlinx.serialization.json.put
 
 /** Owns the hotspot and the engine. Lives as long as the process, driven by [HostService]. */
 class AndroidHost(private val app: Context) : HostController {
-    private val hotspot = HotspotManager(app)
+    private val localCustom = LocalHotspot(app, custom = true)
+    private val localSystem = LocalHotspot(app, custom = false)
+    private val direct = DirectHotspot(app)
+    private var active: Hotspot? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(HostState())
     override val state: StateFlow<HostState> = _state
-    override val canSetSsid: Boolean get() = hotspot.canConfigure
-    override val defaultSsid: String get() = (Build.MODEL ?: "NetSpot").take(32)
+    override val defaultSsid: String get() = (Build.MODEL ?: "NetSpot").filter { it.code in 32..126 }.ifEmpty { "NetSpot" }.take(32)
+
+    override val androidInfo: String = run {
+        val full = if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else Build.VERSION.SDK_INT * 100000
+        "Android ${Build.VERSION.RELEASE} (API ${full / 100000}.${full % 100000})"
+    }
+
+    override val methods: List<HostMethod> = listOf(
+        HostMethod(
+            "local", "Custom name and password",
+            "Your own network name. Password optional (leave empty for an open network).",
+            supported = LocalHotspot.canConfigure(),
+            reason = "Needs Android 16 QPR1 or newer. This phone has $androidInfo.",
+            custom = true, needsPassword = false, hasBand = true,
+        ),
+        HostMethod(
+            "direct", "Wi-Fi Direct",
+            "Your own password. The name starts with ${DirectHotspot.PREFIX} and a password is required.",
+            supported = direct.supported,
+            reason = if (Build.VERSION.SDK_INT < 29) "Needs Android 10 or newer. This phone has $androidInfo." else "This phone has no Wi-Fi Direct.",
+            custom = true, needsPassword = true, ssidPrefix = DirectHotspot.PREFIX, hasBand = true,
+        ),
+        HostMethod(
+            "system", "Android picks name and password",
+            "Works on every phone. Android makes a new name and password each time you start.",
+            supported = true, custom = false, needsPassword = false, hasBand = false,
+        ),
+    )
+
+    override fun suggestPassword(): String {
+        // No look-alike characters (0/O, 1/l/I) because people type this on another device.
+        val chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = java.security.SecureRandom()
+        return (1..10).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+    }
     private val cacheDir get() = File(app.filesDir, "lists").path
     private var poller: kotlinx.coroutines.Job? = null
 
@@ -43,8 +79,16 @@ class AndroidHost(private val app: Context) : HostController {
     override suspend fun start(o: HostOptions) {
         if (_state.value.running || _state.value.starting) return
         _state.value = HostState(starting = true)
+        val method = methods.firstOrNull { it.id == o.method }
+        if (method == null || !method.supported) {
+            _state.value = HostState(error = method?.reason ?: "Unknown hotspot type.")
+            return
+        }
+        val hotspot: Hotspot = when (method.id) { "local" -> localCustom; "direct" -> direct; else -> localSystem }
+        active = hotspot
         val result = hotspot.start(o)
         val info = result.getOrElse {
+            active = null
             _state.value = HostState(error = it.message.orEmpty())
             return
         }
@@ -58,10 +102,11 @@ class AndroidHost(private val app: Context) : HostController {
         val err = status?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
         if (status == null || status["running"]?.jsonPrimitive?.booleanOrNull != true) {
             hotspot.stop()
+            active = null
             _state.value = HostState(error = err.ifEmpty { "The sharing engine could not start." })
             return
         }
-        _state.value = HostState(running = true, ssid = info.ssid, password = info.password, ip = info.ip, port = o.port, mode = engineMode)
+        _state.value = HostState(running = true, ssid = info.ssid, password = info.password, ip = info.ip, port = o.port, mode = engineMode, notice = info.notice)
         app.startForegroundService(Intent(app, HostService::class.java))
         poller?.cancel()
         poller = scope.launch {
@@ -73,7 +118,7 @@ class AndroidHost(private val app: Context) : HostController {
                         rx = s["rx"]?.jsonPrimitive?.longOrNull ?: 0,
                         tx = s["tx"]?.jsonPrimitive?.longOrNull ?: 0,
                         rules = s["rules"]?.jsonPrimitive?.longOrNull?.toInt() ?: 0,
-                        ip = it.ip.ifEmpty { hotspot.hotspotIp() },
+                        ip = it.ip.ifEmpty { findHotspotIp() },
                     )
                 }
                 delay(1500)
@@ -86,7 +131,8 @@ class AndroidHost(private val app: Context) : HostController {
     override suspend fun stop() {
         poller?.cancel()
         withContext(Dispatchers.IO) { NetspotCore.stop() }
-        hotspot.stop()
+        active?.stop()
+        active = null
         app.stopService(Intent(app, HostService::class.java))
         _state.value = HostState()
     }

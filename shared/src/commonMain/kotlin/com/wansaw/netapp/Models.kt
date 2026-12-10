@@ -32,6 +32,7 @@ fun Prefs.savedConnectOptions(ssid: String): ConnectOptions {
 }
 
 data class HostOptions(
+    val method: String,      // local | direct | system (see HostMethod)
     val mode: String,        // auto | wireguard | socks5 | http
     val port: Int,
     val ssid: String,
@@ -54,6 +55,24 @@ data class HostState(
     val mode: String = "",
     val rules: Int = 0,
     val error: String = "",
+    /** Not an error: for example "this phone ignored the custom name". */
+    val notice: String = "",
+)
+
+/** One way of creating the Wi-Fi network. Unsupported ones are shown grayed out with [reason]. */
+data class HostMethod(
+    val id: String,
+    val title: String,
+    val caption: String,
+    val supported: Boolean,
+    val reason: String = "",
+    /** The user can choose name and password. */
+    val custom: Boolean,
+    /** An open network is not possible, a password is required. */
+    val needsPassword: Boolean,
+    /** Fixed text the system puts in front of the name the user types. */
+    val ssidPrefix: String = "",
+    val hasBand: Boolean,
 )
 
 data class ListSyncResult(val total: Int, val counts: List<Int>, val failed: Int, val error: String = "")
@@ -61,9 +80,11 @@ data class ListSyncResult(val total: Int, val counts: List<Int>, val failed: Int
 /** Android only. */
 interface HostController {
     val state: StateFlow<HostState>
-    /** The OS lets the app choose the network name (Android 16 or newer). */
-    val canSetSsid: Boolean
+    val methods: List<HostMethod>
+    /** For example "Android 16 (API 36.0)". Shown so the user can see why a type is unavailable. */
+    val androidInfo: String
     val defaultSsid: String
+    fun suggestPassword(): String
     suspend fun start(o: HostOptions)
     suspend fun stop()
     suspend fun syncLists(urls: List<String>): ListSyncResult
@@ -127,7 +148,7 @@ class Platform(
     val prefs: Prefs,
     val host: HostController?,
     val client: ClientController?,
-    val appVersion: String = "1.0.0",
+    val appVersion: String,
 )
 
 val dnsProviders = listOf(

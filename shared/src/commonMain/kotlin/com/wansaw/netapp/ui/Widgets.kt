@@ -253,7 +253,18 @@ fun Field(
 }
 
 @Composable
-fun Dropdown(label: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, leading: ImageVector? = null) {
+fun Dropdown(
+    label: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    leading: ImageVector? = null,
+    /** Disabled options are grayed out and cannot be picked. */
+    isEnabled: (Int) -> Boolean = { true },
+    /** Small second line under an option (why it is unavailable, or what it does). */
+    subtitle: (Int) -> String = { "" },
+) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     Column(modifier) {
@@ -273,8 +284,11 @@ fun Dropdown(label: String, options: List<String>, selected: Int, onSelect: (Int
         if (open) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp).background(NS.raised, shape).border(1.dp, NS.outline, shape)) {
                 options.forEachIndexed { i, o ->
-                    Box(Modifier.fillMaxWidth().tap(role = Role.Button) { onSelect(i); open = false }.padding(horizontal = 12.dp, vertical = 11.dp)) {
-                        T(o, 14, if (i == selected) NS.accent else NS.text)
+                    val on = isEnabled(i)
+                    Column(Modifier.fillMaxWidth().tap(on, Role.Button) { onSelect(i); open = false }.padding(horizontal = 12.dp, vertical = 11.dp)) {
+                        T(o, 14, if (!on) NS.outline else if (i == selected) NS.accent else NS.text)
+                        val sub = subtitle(i)
+                        if (sub.isNotEmpty()) T(sub, 12, if (on) NS.text2 else NS.outline)
                     }
                 }
             }

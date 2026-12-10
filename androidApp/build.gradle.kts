@@ -50,8 +50,8 @@ android {
         applicationId = "com.wansaw.netapp"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = providers.gradleProperty("netspot.versionCode").get().toInt()
         versionName = providers.gradleProperty("netspot.versionName").get()
+        versionCode = versionName!!.split('.').let { (a, b, c) -> a.toInt() * 1_000_000 + b.toInt() * 1_000 + c.toInt() }
         // The engine is built for these three CPUs only.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
