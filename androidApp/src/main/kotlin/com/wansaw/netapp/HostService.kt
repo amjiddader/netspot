@@ -45,7 +45,7 @@ class HostService : Service() {
         job = scope.launch {
             while (isActive) {
                 nm.notify(ID, build())
-                delay(2000)
+                delay(1000)
             }
         }
         return START_NOT_STICKY
@@ -53,13 +53,16 @@ class HostService : Service() {
 
     private fun build(): Notification {
         val app = application as NetspotApp
+        val text = app.host.notificationText()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, HostService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_netspot)
-            .setContentTitle("NetSpot is sharing internet")
-            .setContentText(app.host.notificationText())
-            .setStyle(Notification.BigTextStyle().bigText(app.host.notificationText()))
+            // Line 1 is the title and line 2 the text, so both show without expanding the notification.
+            .setContentTitle(text.substringBefore('\n'))
+            .setContentText(text.substringAfter('\n', ""))
+            .setSubText("NetSpot is sharing internet")
+            .setStyle(Notification.BigTextStyle().setBigContentTitle("NetSpot is sharing internet").bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())

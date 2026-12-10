@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -71,13 +71,22 @@ pub struct Shared {
     pub blocklist: Blocklist,
     pub table: Option<Arc<PeerTable>>,
     pub public_key: String,
-    pub active_conns: AtomicUsize,
+    /// Open proxy connections per client address. A device counts while it has at least one.
+    pub active: Mutex<std::collections::HashMap<IpAddr, usize>>,
+    /// Bytes from devices (`rx`) and to devices (`tx`), for WireGuard and proxy traffic together.
+    pub stats: Arc<Stats>,
 }
 
-pub struct ConnGuard(Arc<Shared>);
+pub struct ConnGuard(Arc<Shared>, IpAddr);
 impl Drop for ConnGuard {
     fn drop(&mut self) {
-        self.0.active_conns.fetch_sub(1, Ordering::Relaxed);
+        let mut m = self.0.active.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -93,9 +102,23 @@ impl Shared {
         }
     }
 
-    pub fn conn_guard(self: &Arc<Self>) -> ConnGuard {
-        self.active_conns.fetch_add(1, Ordering::Relaxed);
-        ConnGuard(self.clone())
+    pub fn conn_guard(self: &Arc<Self>, ip: IpAddr) -> ConnGuard {
+        *self.active.lock().unwrap().entry(ip).or_insert(0) += 1;
+        ConnGuard(self.clone(), ip)
+    }
+
+    /// Devices using this host right now: WireGuard peers seen recently plus addresses with an open proxy connection.
+    pub fn device_count(&self) -> usize {
+        let wg = self.table.as_ref().map(|t| t.connected(Duration::from_secs(150))).unwrap_or(0);
+        wg + self.active.lock().unwrap().len()
+    }
+
+    pub fn add_rx(&self, n: u64) {
+        self.stats.rx.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn add_tx(&self, n: u64) {
+        self.stats.tx.fetch_add(n, Ordering::Relaxed);
     }
 
     pub fn blocked(&self, host: &str) -> bool {
@@ -212,6 +235,7 @@ pub fn start(cfg: Config) -> Status {
     }
 
     let table = if wg_enabled { Some(PeerTable::new(secret)) } else { None };
+    let stats = Arc::new(Stats::default());
     let shared = Arc::new(Shared {
         name: cfg.name.clone(),
         socks,
@@ -220,9 +244,9 @@ pub fn start(cfg: Config) -> Status {
         blocklist: blocklist().clone(),
         table: table.clone(),
         public_key: public_key.clone(),
-        active_conns: AtomicUsize::new(0),
+        active: Mutex::new(std::collections::HashMap::new()),
+        stats: stats.clone(),
     });
-    let stats = Arc::new(Stats::default());
     let addr = SocketAddr::new(bind_ip, cfg.port);
 
     let bound: Result<(), String> = rt.block_on(async {
@@ -281,10 +305,7 @@ pub fn status() -> Status {
             running: true,
             mode: r.shared.mode_name().into(),
             port: r.port,
-            devices: match &r.shared.table {
-                Some(t) => t.connected(Duration::from_secs(150)),
-                None => r.shared.active_conns.load(Ordering::Relaxed),
-            },
+            devices: r.shared.device_count(),
             rx: r.stats.rx.load(Ordering::Relaxed),
             tx: r.stats.tx.load(Ordering::Relaxed),
             rules: r.shared.blocklist.len(),

@@ -1,0 +1,10 @@
+# Windows helper: cross-compiled on Linux with llvm-mingw (clang), which must be on PATH.
+# The unwinder and C runtime are linked into the exe, so it needs no extra DLL.
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"
+ar = "llvm-ar"
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-static", "-C", "link-arg=-Wl,--gc-sections"]
+
+[env]
+CC_x86_64_pc_windows_gnullvm = "x86_64-w64-mingw32-clang"
+AR_x86_64_pc_windows_gnullvm = "llvm-ar"

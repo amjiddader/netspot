@@ -12,7 +12,7 @@ use boringtun::x25519::{PublicKey, StaticSecret};
 use tokio::net::UdpSocket;
 use tun2proxy::CancellationToken;
 
-use crate::netcfg_linux::TUN_NAME;
+use crate::netcfg::TUN_NAME;
 
 #[derive(Default)]
 pub struct Counters {
@@ -23,6 +23,15 @@ pub struct Counters {
 pub fn create_device(address: Ipv4Addr, netmask: Ipv4Addr, mtu: u16) -> Result<tun::AsyncDevice> {
     let mut cfg = tun::Configuration::default();
     cfg.tun_name(TUN_NAME).address(address).netmask(netmask).mtu(mtu).up();
+    #[cfg(windows)]
+    cfg.platform_config(|p| {
+        // A service starts in System32, so load the driver DLL from next to our own exe by full path.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+            p.wintun_file(dir.join("wintun.dll").into_os_string());
+        }
+        // The same adapter is reused on every connect instead of leaving a new network entry behind each time.
+        p.device_guid(0x6E7A1C52_4B0D_4C7B_9F39_5E1D2F0A8B42);
+    });
     Ok(tun::create_as_async(&cfg)?)
 }
 

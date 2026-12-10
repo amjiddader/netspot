@@ -1464,6 +1464,8 @@ dependencies = [
  "tracing-subscriber",
  "tun",
  "tun2proxy",
+ "windows-service",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

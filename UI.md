@@ -110,7 +110,7 @@ On Android, Connect uses the same two parts as two steps: the list first, then t
 
 Top to bottom:
 
-1. **Hero:** the logo mark with concentric cyan ripples around a central Wi-Fi icon. The ripples animate while sharing.
+1. **Top:** while idle only a small logo (38 dp). While sharing, an animated icon: the logo pulses inside a turning cyan-to-pink ring with two cyan ripples spreading outward.
 2. **Status chip** under the hero: `Ready to Share • 0 Devices Connected`, or `Sharing • N Devices Connected` in green.
 3. **Hotspot Type** dropdown above Mode (Android). Three types: `Custom name and password` (Android 16 QPR1 and newer), `Wi-Fi Direct` (Android 10 and newer; name starts with `DIRECT-NS-`, password required) and `Android picks name and password` (every phone). Types the phone cannot do are shown grayed out with the reason and cannot be picked. The choice is remembered, and each type remembers its own name and password. Wi-Fi Direct gets a generated 10-character password the first time, which the user can change.
 3. **Mode** dropdown. Default `Auto (WireGuard + SOCKS5 + HTTP)`, which serves WireGuard (UDP) and SOCKS5 and HTTP (TCP) on the one port number. Other options are single protocols. WebSocket was dropped from v1.
@@ -119,7 +119,9 @@ Top to bottom:
 6. **Password** field with a lock icon. `None` is allowed where the OS supports an open hotspot.
 7. **Band** segmented control: `Auto`, `2.4G`, `5G`.
 8. Primary pill button `START HOTSPOT`, which becomes `STOP HOTSPOT` while running.
-9. While running, a Share card with the QR code and a `Copy` action appears above the button.
+9. While running, the settings card is hidden. The screen shows the animated icon, the status chip, a Share card and the `STOP HOTSPOT` button. The QR code sits on a white rounded box (black modules on pure white, so every scanner reads it); under it are network, password, address, mode, traffic and a `Copy details` action.
+10. The Start and Stop button is pinned at the bottom of the screen and never scrolls away.
+11. When starting fails because Wi-Fi is busy or off, a red-bordered card explains it and offers `Enable Wi-Fi` (opens the system Wi-Fi panel; Android does not let apps switch Wi-Fi on silently) and `Open hotspot settings` (Android does not let apps switch the mobile hotspot off). The card refreshes by itself once Wi-Fi is on.
 
 Android shows the persistent notification `NetSpot is sharing internet` with a `Stop` action.
 
@@ -145,7 +147,7 @@ Page title `Settings`, subtitle `Configure hotspot sharing, anti-throttling, and
    - Switch `Disable IPv6 on Hotspot Interface`.
    - Status chip `Optimized for Mobile Hotspot Sharing (TTL=65, MTU=1380)`, which updates from the field values.
 
-The About section (version, `wansaw.com`, licenses) is not in the reference. Add it as a last small card in the right column. DNS defaults live on the Connect screen, so Settings has no DNS card.
+The About section (version, `wansaw.com`) is not in the reference. It is the last small card; tapping it opens https://github.com/amjiddader/netspot in the browser. DNS defaults live on the Connect screen, so Settings has no DNS card.
 
 ## 7. Behavior rules
 

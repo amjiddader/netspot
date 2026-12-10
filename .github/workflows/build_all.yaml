@@ -1,7 +1,7 @@
 name: Build all and release
 
 # Run by hand: Actions > Build all and release > Run workflow > enter the version.
-# Builds the APK and the DEB with that version and publishes a GitHub release v<version>.
+# Builds the APK, the DEB and the Windows installer with that version and publishes a GitHub release v<version>.
 on:
   workflow_dispatch:
     inputs:
@@ -42,8 +42,14 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
+  exe:
+    needs: version
+    uses: ./.github/workflows/build_exe.yaml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   release:
-    needs: [version, apk, deb]
+    needs: [version, apk, deb, exe]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

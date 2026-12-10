@@ -24,7 +24,12 @@ interface Hotspot {
     fun stop()
 }
 
-private fun fail(text: String): Result<HotspotInfo> = Result.failure(IllegalStateException(text))
+/** [kind] is "busy" when the system hotspot or Wi-Fi Direct is using Wi-Fi, otherwise empty. */
+class HotspotFailure(message: String, val kind: String = "") : IllegalStateException(message)
+
+private const val BUSY_TEXT = "Wi-Fi is busy: the phone's mobile hotspot or Wi-Fi Direct is using it. Turn the mobile hotspot off and make sure Wi-Fi is on, then start again."
+
+private fun fail(text: String, kind: String = ""): Result<HotspotInfo> = Result.failure(HotspotFailure(text, kind))
 
 /** IPv4 address of the interface that serves the hotspot clients (their gateway). */
 fun findHotspotIp(preferredInterface: String? = null): String {
@@ -67,13 +72,12 @@ class LocalHotspot(private val context: Context, private val custom: Boolean) : 
             override fun onStopped() { reservation = null }
 
             override fun onFailed(reason: Int) {
-                val text = when (reason) {
-                    ERROR_NO_CHANNEL -> "No Wi-Fi channel is available. Turn off the phone's own hotspot and try again."
-                    ERROR_TETHERING_DISALLOWED -> "Hotspots are blocked on this phone or by your carrier."
-                    ERROR_INCOMPATIBLE_MODE -> "Wi-Fi is busy in another mode. Turn off Wi-Fi Direct or the system hotspot and try again."
-                    else -> "Android could not start the hotspot (code $reason)."
+                val result = when (reason) {
+                    ERROR_NO_CHANNEL, ERROR_INCOMPATIBLE_MODE -> fail(BUSY_TEXT, "busy")
+                    ERROR_TETHERING_DISALLOWED -> fail("Hotspots are blocked on this phone or by your carrier.")
+                    else -> fail("Android could not start the hotspot (code $reason).")
                 }
-                if (cont.isActive) cont.resume(fail(text))
+                if (cont.isActive) cont.resume(result)
             }
         }
         try {
@@ -172,7 +176,7 @@ class DirectHotspot(context: Context) : Hotspot {
             // A group left over from an earlier run would make createGroup fail with "busy".
             if (groupInfo(m, ch) != null) { action { m.removeGroup(ch, it) }; delay(700) }
             val reason = action { m.createGroup(ch, cfg, it) }
-            if (reason != null) { release(); return fail(reasonText(reason)) }
+            if (reason != null) { release(); return fail(reasonText(reason), if (reason == WifiP2pManager.BUSY) "busy" else "") }
             // The group forms asynchronously. Wait until Android reports it with the real name.
             var group: WifiP2pGroup? = null
             for (i in 0 until 20) {
@@ -200,7 +204,7 @@ class DirectHotspot(context: Context) : Hotspot {
 
     private fun reasonText(reason: Int): String = when (reason) {
         WifiP2pManager.P2P_UNSUPPORTED -> "This phone does not support Wi-Fi Direct."
-        WifiP2pManager.BUSY -> "Wi-Fi Direct is busy. Turn Wi-Fi off and on, close screen mirroring or Quick Share, then try again."
+        WifiP2pManager.BUSY -> BUSY_TEXT
         -1 -> "Allow nearby devices and location access, then try again."
         else -> "Android could not create the Wi-Fi Direct group. Make sure Wi-Fi is on and location is enabled."
     }

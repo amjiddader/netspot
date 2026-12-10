@@ -37,26 +37,42 @@ import kotlinx.serialization.json.put
 class HelperClient : ClientController {
     private val _state = MutableStateFlow(ClientState())
     override val state: StateFlow<ClientState> = _state
+    private val isWindows = System.getProperty("os.name").lowercase().contains("win")
     private val sock = File(System.getenv("NETSPOT_DEV_SOCKET")?.takeIf { it.isNotEmpty() } ?: "/run/netspot/helper.sock")
 
+    /** One request and one reply line. The helper closes the connection after it. */
     private fun call(cmd: JsonObject, timeoutMs: Long = 90_000): JsonObject {
-        val ch = SocketChannel.open(StandardProtocolFamily.UNIX)
-        ch.use {
-            it.connect(UnixDomainSocketAddress.of(sock.toPath()))
-            it.write(ByteBuffer.wrap((cmd.toString() + "\n").toByteArray()))
-            it.configureBlocking(true)
-            val deadline = System.currentTimeMillis() + timeoutMs
-            val out = StringBuilder()
-            val buf = ByteBuffer.allocate(8192)
-            while (!out.contains('\n')) {
-                if (System.currentTimeMillis() > deadline) error("The service did not answer in time")
-                buf.clear()
-                val n = it.read(buf)
-                if (n < 0) break
-                out.append(String(buf.array(), 0, n))
+        val line = (cmd.toString() + "\n").toByteArray()
+        val out = StringBuilder()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        if (isWindows) {
+            // A named pipe opens like a file. Data is exchanged on one handle: write the request, then read the reply.
+            java.io.RandomAccessFile("""\\.\pipe\netspot-helper""", "rw").use { f ->
+                f.write(line)
+                val buf = ByteArray(8192)
+                while (!out.contains('\n')) {
+                    if (System.currentTimeMillis() > deadline) error("The service did not answer in time")
+                    val n = f.read(buf)
+                    if (n < 0) break
+                    out.append(String(buf, 0, n))
+                }
             }
-            return Json.parseToJsonElement(out.toString().trim()).jsonObject
+        } else {
+            SocketChannel.open(StandardProtocolFamily.UNIX).use { ch ->
+                ch.connect(UnixDomainSocketAddress.of(sock.toPath()))
+                ch.write(ByteBuffer.wrap(line))
+                ch.configureBlocking(true)
+                val buf = ByteBuffer.allocate(8192)
+                while (!out.contains('\n')) {
+                    if (System.currentTimeMillis() > deadline) error("The service did not answer in time")
+                    buf.clear()
+                    val n = ch.read(buf)
+                    if (n < 0) break
+                    out.append(String(buf.array(), 0, n))
+                }
+            }
         }
+        return Json.parseToJsonElement(out.toString().trim()).jsonObject
     }
 
     private suspend fun ask(cmd: JsonObject): Result<JsonObject> = withContext(Dispatchers.IO) { runCatching { call(cmd) } }
@@ -111,6 +127,15 @@ class HelperClient : ClientController {
     }
 
     override suspend fun restartHelper(): String? = withContext(Dispatchers.IO) {
+        if (isWindows) return@withContext runCatching {
+            // Restarting a service needs administrator rights. `Start-Process -Verb RunAs` shows the Windows prompt.
+            val script = "Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath sc.exe -ArgumentList 'stop','NetSpotHelper'; " +
+                "Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath sc.exe -ArgumentList 'start','NetSpotHelper'"
+            val p = ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command", script).redirectErrorStream(true).start()
+            val text = p.inputStream.bufferedReader().readText()
+            if (!p.waitFor(90, TimeUnit.SECONDS)) { p.destroyForcibly(); "Timed out waiting for the administrator prompt" }
+            else if (p.exitValue() == 0) null else text.trim().ifEmpty { "Could not restart the service" }
+        }.getOrElse { it.message ?: "Could not restart the service" }
         runCatching {
             // A polkit rule shipped with the package lets local users restart this one unit. Fall back to a password prompt.
             fun run(vararg cmd: String): Pair<Int, String> {
@@ -128,6 +153,14 @@ class HelperClient : ClientController {
     }
 
     override suspend fun setLaunchAtLogin(on: Boolean) = withContext(Dispatchers.IO) {
+        if (isWindows) {
+            // The launcher that started this JVM (netspot.exe).
+            val exe = ProcessHandle.current().info().command().orElse(null) ?: return@withContext
+            val args = if (on) arrayOf("reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "NetSpot", "/t", "REG_SZ", "/d", "\"$exe\"", "/f")
+            else arrayOf("reg", "delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "NetSpot", "/f")
+            runCatching { ProcessBuilder(*args).redirectErrorStream(true).start().waitFor() }
+            return@withContext
+        }
         val dir = File(System.getProperty("user.home"), ".config/autostart")
         val f = File(dir, "netspot.desktop")
         if (on) {

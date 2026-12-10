@@ -82,11 +82,11 @@ fun Modifier.tap(enabled: Boolean = true, role: Role = Role.Button, onClick: () 
 )
 
 @Composable
-fun NsCard(modifier: Modifier = Modifier, selected: Boolean = false, pad: Dp = 18.dp, content: @Composable () -> Unit) {
+fun NsCard(modifier: Modifier = Modifier, selected: Boolean = false, pad: Dp = 18.dp, border: Color? = null, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier.background(NS.surface, shape)
-            .border(1.dp, if (selected) NS.accent else NS.outline, shape)
+            .border(1.dp, border ?: if (selected) NS.accent else NS.outline, shape)
             .padding(pad),
     ) { content() }
 }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Github
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.ShieldCheck
@@ -28,6 +29,8 @@ import com.wansaw.netapp.bool
 import com.wansaw.netapp.enabledListUrls
 import com.wansaw.netapp.int
 import kotlinx.coroutines.launch
+
+private const val REPO_URL = "https://github.com/amjiddader/netspot"
 
 @Composable
 fun SettingsScreen(p: Platform, wide: Boolean, onMessage: (String) -> Unit, onTrayChange: (Boolean) -> Unit) {
@@ -136,11 +139,15 @@ fun SettingsScreen(p: Platform, wide: Boolean, onMessage: (String) -> Unit, onTr
     }
 
     val aboutCard: @Composable () -> Unit = {
-        NsCard(Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                CardTitle("About")
-                T("NetSpot ${p.appVersion}", 13)
-                T("wansaw.com • free and open source", 12, NS.text2)
+        NsCard(Modifier.fillMaxWidth().tap { p.openUrl(REPO_URL) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CardTitle("About")
+                    T("NetSpot ${p.appVersion}", 13)
+                    T("wansaw.com • free and open source", 12, NS.text2)
+                    T("github.com/amjiddader/netspot", 12, NS.accent)
+                }
+                NsIcon(Lucide.Github, NS.accent, 24.dp, "Open the NetSpot project page on GitHub")
             }
         }
     }

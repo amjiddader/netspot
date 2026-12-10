@@ -4,7 +4,7 @@ import com.wansaw.netapp.Prefs
 import java.io.File
 import java.util.Properties
 
-/** Settings in `~/.config/netspot/settings.properties`. */
+/** Settings in `~/.config/netspot/settings.properties` (Linux) or `%APPDATA%\\NetSpot\\settings.properties` (Windows). */
 class FilePrefs(private val file: File) : Prefs {
     private val props = Properties().apply { if (file.exists()) file.inputStream().use { load(it) } }
 

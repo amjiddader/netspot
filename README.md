@@ -11,9 +11,13 @@ Free and open source, by [Wansaw](https://wansaw.com).
 ## Release on GitHub
 
 Actions tab > **Build all and release** > Run workflow > enter the version (for example `1.2.0`). It builds the APK and the
-DEB with that version, then publishes the release `v1.2.0` with both files. The version appears in the Android app info,
-the app's Settings screen, the helper service and the `.deb` package. `Build APK` and `Build DEB` can also be run alone.
-Windows is not built yet.
+DEB and the Windows installer with that version, then publishes the release `v1.2.0` with the three files. The version
+appears in the Android app info, the app's Settings screen, the helper service, the `.deb` package and the installer.
+`Build APK`, `Build DEB` and `Build Windows EXE` can also be run alone.
+
+The Windows installer (`NetSpot-Setup-<version>.exe`) asks for administrator rights, installs to `C:\Program Files\NetSpot`,
+and registers the `NetSpotHelper` service. It is unsigned, so Windows SmartScreen shows a warning the first time
+(More info > Run anyway). Windows is built only by the workflow, not by a local script.
 
 ## Build the Android APK
 

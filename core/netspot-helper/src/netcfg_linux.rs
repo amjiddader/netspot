@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 
-use crate::wifi_linux::run;
+use crate::wifi::run;
 
 pub const TUN_NAME: &str = "netspot0";
 const STATE_DIR: &str = "/run/netspot";
@@ -44,7 +44,7 @@ pub async fn block_ipv6(td: &mut Teardown) {
     td.v6_blocked = a || b;
 }
 
-pub fn set_ttl(td: &mut Teardown, ttl: u8, hop: u8) {
+pub async fn set_ttl(td: &mut Teardown, ttl: u8, hop: u8) {
     let old4 = std::fs::read_to_string(V4_TTL).unwrap_or_default();
     let old6 = std::fs::read_to_string(V6_HOP).unwrap_or_default();
     let _ = std::fs::create_dir_all(STATE_DIR);
@@ -86,7 +86,7 @@ pub async fn cleanup_stale() {
     teardown(&Teardown { v6_blocked: true, ttl_changed: true }).await;
 }
 
-pub fn ttl_values() -> (String, String) {
+pub async fn ttl_values() -> (String, String) {
     (
         std::fs::read_to_string(V4_TTL).unwrap_or_default().trim().to_string(),
         std::fs::read_to_string(V6_HOP).unwrap_or_default().trim().to_string(),

@@ -71,6 +71,32 @@ class AndroidHost(private val app: Context) : HostController {
         val rnd = java.security.SecureRandom()
         return (1..10).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
     }
+    private val wifiManager get() = app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+    private fun wifiOn(): Boolean = runCatching { wifiManager.isWifiEnabled }.getOrDefault(true)
+
+    override fun openSettings(what: String) {
+        val tries = buildList {
+            if (what == "wifi") {
+                if (Build.VERSION.SDK_INT >= 30) add(Intent(android.provider.Settings.Panel.ACTION_WIFI))
+                add(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+            } else {
+                add(Intent("android.settings.TETHER_SETTINGS"))
+                add(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS))
+            }
+            add(Intent(android.provider.Settings.ACTION_SETTINGS))
+        }
+        for (i in tries) {
+            try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) { }
+        }
+    }
+
+    override suspend fun recheck() {
+        val s = _state.value
+        if (s.running || s.starting || (s.problem.isEmpty() && !s.wifiOff)) return
+        val off = !wifiOn()
+        _state.update { if (it.problem == "wifi_off" && !off) HostState() else it.copy(wifiOff = off) }
+    }
+
     private val cacheDir get() = File(app.filesDir, "lists").path
     private var poller: kotlinx.coroutines.Job? = null
 
@@ -84,12 +110,18 @@ class AndroidHost(private val app: Context) : HostController {
             _state.value = HostState(error = method?.reason ?: "Unknown hotspot type.")
             return
         }
+        // Wi-Fi Direct cannot work with Wi-Fi switched off, so say that before trying.
+        if (method.id == "direct" && !wifiOn()) {
+            _state.value = HostState(error = "Wi-Fi is off. Wi-Fi Direct needs Wi-Fi turned on. Enable Wi-Fi, then start again.", problem = "wifi_off", wifiOff = true)
+            return
+        }
         val hotspot: Hotspot = when (method.id) { "local" -> localCustom; "direct" -> direct; else -> localSystem }
         active = hotspot
         val result = hotspot.start(o)
         val info = result.getOrElse {
             active = null
-            _state.value = HostState(error = it.message.orEmpty())
+            val busy = (it as? HotspotFailure)?.kind == "busy"
+            _state.value = HostState(error = it.message.orEmpty(), problem = if (busy) "busy" else "", wifiOff = busy && !wifiOn())
             return
         }
         val engineMode = o.mode
@@ -107,6 +139,7 @@ class AndroidHost(private val app: Context) : HostController {
             return
         }
         _state.value = HostState(running = true, ssid = info.ssid, password = info.password, ip = info.ip, port = o.port, mode = engineMode, notice = info.notice)
+        lastAt = 0L; lastText = ""; lastRx = 0; lastTx = 0
         app.startForegroundService(Intent(app, HostService::class.java))
         poller?.cancel()
         poller = scope.launch {
@@ -147,9 +180,32 @@ class AndroidHost(private val app: Context) : HostController {
         ListSyncResult(total, counts, failed, if (total == 0 && failed > 0) errors else "")
     }
 
+    // Speed is the change in the byte counters between two notification updates.
+    private var lastRx = 0L
+    private var lastTx = 0L
+    private var lastAt = 0L
+    private var upBps = 0L
+    private var downBps = 0L
+
+    /** Two lines: "<mode> on <port> | Devices <n>" and "Speed Up <x>/s | Down <y>/s". */
     fun notificationText(): String {
         val s = _state.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastAt == 0L || s.rx < lastRx || s.tx < lastTx) {
+            upBps = 0; downBps = 0
+        } else if (now - lastAt >= 500) {
+            val secs = (now - lastAt) / 1000.0
+            // rx = bytes coming from devices (the phone's upload side), tx = bytes sent to devices (their download).
+            upBps = ((s.rx - lastRx) / secs).toLong()
+            downBps = ((s.tx - lastTx) / secs).toLong()
+        } else {
+            return lastText
+        }
+        lastRx = s.rx; lastTx = s.tx; lastAt = now
         val modeName = when (s.mode) { "auto" -> "Auto"; "wireguard" -> "WireGuard"; "socks5" -> "SOCKS5"; "http" -> "HTTP"; else -> s.mode }
-        return "Mode: $modeName • Port: ${s.port} • ${s.devices} ${if (s.devices == 1) "device" else "devices"} • ↓ ${formatBytes(s.rx)} ↑ ${formatBytes(s.tx)}"
+        lastText = "$modeName on ${s.port} | Devices ${s.devices}\nSpeed Up ${formatSpeed(upBps)} | Down ${formatSpeed(downBps)}"
+        return lastText
     }
+
+    private var lastText = ""
 }

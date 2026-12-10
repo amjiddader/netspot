@@ -7,7 +7,7 @@ use std::time::Instant;
 use serde::Serialize;
 use tun2proxy::CancellationToken;
 
-use crate::netcfg_linux::Teardown;
+use crate::netcfg::Teardown;
 use crate::tunnel::Counters;
 
 pub struct Active {
@@ -38,8 +38,8 @@ pub struct StatusOut {
 }
 
 impl Active {
-    pub fn status(&self) -> StatusOut {
-        let (ttl, hop_limit) = crate::netcfg_linux::ttl_values();
+    pub async fn status(&self) -> StatusOut {
+        let (ttl, hop_limit) = crate::netcfg::ttl_values().await;
         StatusOut {
             connected: !self.task.is_finished(),
             ssid: self.ssid.clone(),

@@ -57,6 +57,10 @@ data class HostState(
     val error: String = "",
     /** Not an error: for example "this phone ignored the custom name". */
     val notice: String = "",
+    /** What stopped the start: "" (nothing special), "wifi_off" or "busy" (the system hotspot or Wi-Fi Direct is using Wi-Fi). */
+    val problem: String = "",
+    /** Wi-Fi is switched off right now. Only filled in after a failed start. */
+    val wifiOff: Boolean = false,
 )
 
 /** One way of creating the Wi-Fi network. Unsupported ones are shown grayed out with [reason]. */
@@ -85,6 +89,10 @@ interface HostController {
     val androidInfo: String
     val defaultSsid: String
     fun suggestPassword(): String
+    /** Opens a system screen where the user fixes a [HostState.problem]: "wifi" (Wi-Fi switch) or "hotspot" (mobile hotspot). */
+    fun openSettings(what: String)
+    /** Called every second while a problem is shown, so the message disappears once the user turned Wi-Fi on. */
+    suspend fun recheck()
     suspend fun start(o: HostOptions)
     suspend fun stop()
     suspend fun syncLists(urls: List<String>): ListSyncResult
@@ -149,6 +157,7 @@ class Platform(
     val host: HostController?,
     val client: ClientController?,
     val appVersion: String,
+    val openUrl: (String) -> Unit = {},
 )
 
 val dnsProviders = listOf(
@@ -173,3 +182,10 @@ fun formatBytes(n: Long): String = when {
 }
 
 fun formatDuration(s: Long): String = "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
+
+/** Bytes per second, for example "850 KB/s" or "4.2 MB/s". */
+fun formatSpeed(bytesPerSecond: Long): String = when {
+    bytesPerSecond < 1024 -> "$bytesPerSecond B/s"
+    bytesPerSecond < 1024 * 1024 -> "${bytesPerSecond / 1024} KB/s"
+    else -> "%.1f MB/s".format(bytesPerSecond / 1048576.0)
+}

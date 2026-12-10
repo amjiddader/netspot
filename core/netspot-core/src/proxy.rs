@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::engine::Shared;
@@ -18,7 +18,6 @@ pub async fn serve(listener: TcpListener, shared: Arc<Shared>) {
         let Ok((stream, peer)) = listener.accept().await else { continue };
         let shared = shared.clone();
         tokio::spawn(async move {
-            let _guard = shared.conn_guard();
             let _ = stream.set_nodelay(true);
             if let Err(e) = tokio::time::timeout(Duration::from_secs(3600 * 6), handle(stream, peer, shared)).await {
                 tracing::debug!("connection from {peer} timed out: {e}");
@@ -34,9 +33,15 @@ async fn handle(mut stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
         return;
     }
     let res = match first[0] {
-        0x05 if shared.socks => socks5(&mut stream, &shared).await,
+        0x05 if shared.socks => {
+            let _guard = shared.conn_guard(peer.ip());
+            socks5(&mut stream, &shared).await
+        }
         b'N' => control(&mut stream, peer, &shared).await,
-        b'A'..=b'Z' if shared.http => http(&mut stream, &shared).await,
+        b'A'..=b'Z' if shared.http => {
+            let _guard = shared.conn_guard(peer.ip());
+            http(&mut stream, &shared).await
+        }
         _ => Ok(()),
     };
     if let Err(e) = res {
@@ -105,8 +110,32 @@ async fn dial(host: &str, port: u16) -> anyhow::Result<TcpStream> {
     Err(last.unwrap_or_else(|| anyhow::anyhow!("connect failed")))
 }
 
-async fn pipe(a: &mut TcpStream, b: &mut TcpStream) {
-    let _ = tokio::io::copy_bidirectional(a, b).await;
+/// Copies `r` to `w` until either side ends, adding every chunk to the byte counters.
+async fn counted<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(r: &mut R, w: &mut W, shared: &Shared, from_device: bool) {
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if w.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+                if from_device {
+                    shared.add_rx(n as u64)
+                } else {
+                    shared.add_tx(n as u64)
+                }
+            }
+        }
+    }
+    let _ = w.shutdown().await;
+}
+
+/// `a` is the device, `b` the internet side.
+async fn pipe(a: &mut TcpStream, b: &mut TcpStream, shared: &Shared) {
+    let (mut ar, mut aw) = a.split();
+    let (mut br, mut bw) = b.split();
+    tokio::join!(counted(&mut ar, &mut bw, shared, true), counted(&mut br, &mut aw, shared, false));
 }
 
 // ---------------------------------------------------------------- SOCKS5
@@ -164,7 +193,7 @@ async fn socks5(s: &mut TcpStream, shared: &Shared) -> anyhow::Result<()> {
     match dial(&host, port).await {
         Ok(mut up) => {
             s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-            pipe(s, &mut up).await;
+            pipe(s, &mut up, shared).await;
         }
         Err(_) => {
             s.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
@@ -234,7 +263,7 @@ async fn http(s: &mut TcpStream, shared: &Shared) -> anyhow::Result<()> {
                 if !rest.is_empty() {
                     up.write_all(&rest).await?;
                 }
-                pipe(s, &mut up).await;
+                pipe(s, &mut up, shared).await;
             }
             Err(_) => http_error(s, "502 Bad Gateway").await,
         }
@@ -276,7 +305,7 @@ async fn http(s: &mut TcpStream, shared: &Shared) -> anyhow::Result<()> {
             if !rest.is_empty() {
                 up.write_all(&rest).await?;
             }
-            pipe(s, &mut up).await;
+            pipe(s, &mut up, shared).await;
         }
         Err(_) => http_error(s, "502 Bad Gateway").await,
     }

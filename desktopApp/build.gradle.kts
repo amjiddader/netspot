@@ -22,6 +22,8 @@ compose.desktop {
             description = "Share and use internet over Wi-Fi without any proxy setup"
             vendor = "Wansaw"
             linux { iconFile.set(rootProject.file("packaging/linux/netspot.png")) }
+            // Only the app image is used on Windows (createDistributable). The installer is built by Inno Setup.
+            windows { iconFile.set(rootProject.file("packaging/windows/netspot.ico")); menuGroup = "NetSpot" }
         }
     }
 }
