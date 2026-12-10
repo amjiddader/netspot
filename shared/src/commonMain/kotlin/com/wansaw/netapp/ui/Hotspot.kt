@@ -205,7 +205,7 @@ private fun ProblemCard(st: HostState, host: HostController) {
 private fun ShareCard(st: HostState, onCopy: (String) -> Unit) {
     NsCard(Modifier.fillMaxWidth(), selected = true) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth()) { CardTitle("Connect a device", "Scan this code with NetSpot on a laptop, or join the network by hand") }
+            Box(Modifier.fillMaxWidth()) { CardTitle("Connect a device", "Scan this code with NetSpot or Join") }
             val code = "netspot://join?ssid=${enc(st.ssid)}&pass=${enc(st.password)}&ip=${st.ip}&port=${st.port}"
             val painter = rememberQrCodePainter(code) {
                 colors {

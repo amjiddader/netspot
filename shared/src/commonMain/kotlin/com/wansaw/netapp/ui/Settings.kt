@@ -132,7 +132,7 @@ fun SettingsScreen(p: Platform, wide: Boolean, onMessage: (String) -> Unit, onTr
                     Chip(if (ok) "Optimized for Mobile Hotspot Sharing (TTL=$ttl, MTU=$mtu)" else "Check the values above", if (ok) NS.accent else NS.error)
                 } else {
                     Field("Default Bind Port", port, { port = it.filter(Char::isDigit).take(5); numError(port, 1024, 65535) ?: p.prefs.put("host.port", port) }, numeric = true, error = numError(port, 1024, 65535))
-                    T("TTL and MTU tuning is applied on the computer that connects. Set it there.", 12, NS.text2)
+                    T("TTL and MTU tuning is applied on client app.", 12, NS.text2)
                 }
             }
         }
