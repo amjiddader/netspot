@@ -29,6 +29,8 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+; No separate "ready" page: the NetSpot Helper page below is the last one and its button says Install.
+DisableReadyPage=yes
 WizardImageFile=wizard-side.bmp
 WizardSmallImageFile=wizard-small.bmp
 SetupIconFile=netspot.ico
@@ -59,10 +61,10 @@ Name: "{group}\NetSpot"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\NetSpot"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{sys}\sc.exe"; Parameters: "create NetSpotHelper binPath= ""\""{app}\service\netspot-helper.exe\"""" start= auto DisplayName= ""NetSpot Helper"""; Flags: runhidden; StatusMsg: "Installing the NetSpot service..."
+Filename: "{sys}\sc.exe"; Parameters: "create NetSpotHelper binPath= ""\""{app}\service\netspot-helper.exe\"""" start= auto DisplayName= ""NetSpot Helper"""; Flags: runhidden; StatusMsg: "Installing NetSpot Helper (service)..."
 Filename: "{sys}\sc.exe"; Parameters: "description NetSpotHelper ""Joins Wi-Fi and creates the tunnel for the NetSpot app."""; Flags: runhidden
 Filename: "{sys}\sc.exe"; Parameters: "failure NetSpotHelper reset= 60 actions= restart/2000/restart/5000/restart/10000"; Flags: runhidden
-Filename: "{sys}\sc.exe"; Parameters: "start NetSpotHelper"; Flags: runhidden; StatusMsg: "Starting the NetSpot service..."
+Filename: "{sys}\sc.exe"; Parameters: "start NetSpotHelper"; Flags: runhidden; StatusMsg: "Starting NetSpot Helper..."
 Filename: "{app}\{#AppExe}"; Description: "Open NetSpot"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -72,6 +74,36 @@ Filename: "{app}\service\netspot-helper.exe"; Parameters: "--cleanup"; Flags: ru
 Filename: "{sys}\sc.exe"; Parameters: "delete NetSpotHelper"; Flags: runhidden; RunOnceId: "DelSvc"
 
 [Code]
+var
+  HelperPage: TWizardPage;
+
+// Page 2 of the wizard (after choosing the folder): says why the helper is needed. The installer already runs as
+// administrator, because Windows asks once when the installer is started.
+procedure InitializeWizard;
+var
+  Info: TNewStaticText;
+begin
+  HelperPage := CreateCustomPage(wpSelectDir, 'NetSpot Helper', 'A small background service that NetSpot needs');
+  Info := TNewStaticText.Create(HelperPage);
+  Info.Parent := HelperPage.Surface;
+  Info.WordWrap := True;
+  Info.Width := HelperPage.SurfaceWidth;
+  Info.AutoSize := True;
+  Info.Caption :=
+    'To run the NetSpot app, a service called NetSpot Helper is required. It runs with administrator rights, so that ' +
+    'NetSpot can join Wi-Fi networks and send all of your computer''s traffic through the shared connection.' + #13#10 + #13#10 +
+    'Click Install to add the helper and the NetSpot app. Windows has already asked for your permission; the app itself ' +
+    'runs without administrator rights and never asks again.' + #13#10 + #13#10 +
+    'You can remove both at any time from Settings > Apps.';
+end;
+
+// The helper page is the last page before installing, so its button says Install instead of Next.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = HelperPage.ID then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
+end;
+
 // Upgrading: stop and remove the old service first so its files can be replaced.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
