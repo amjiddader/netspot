@@ -71,6 +71,7 @@ pub async fn run_console() {
 async fn run(mut stop: tokio::sync::watch::Receiver<bool>) {
     crate::netcfg::cleanup_stale().await;
     let app = Arc::new(App { active: tokio::sync::Mutex::new(None) });
+    crate::app::spawn_reaper(app.clone());
     tracing::info!("netspot-helper {} ready", crate::VERSION);
     let mut first = true;
     loop {

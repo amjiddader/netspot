@@ -8,6 +8,8 @@ pub const TUN_NAME: &str = "netspot0";
 const TCPIP_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters";
 const TCPIP6_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters";
 const BACKUP_KEY: &str = r"HKLM\SOFTWARE\NetSpot\Backup";
+/// Address of the host route added for the phone, kept so teardown can remove exactly that route.
+static HOST_ROUTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 #[derive(Default)]
 pub struct Teardown {
@@ -21,6 +23,7 @@ pub async fn route_and_dns(dns: &str, host: &str, wifi_dev: &str) -> Result<()> 
     let gw = crate::wifi::gateway_of(wifi_dev).await.unwrap_or_else(|| host.to_string());
     let _ = run("route", &["delete", host]).await;
     run("route", &["add", host, "mask", "255.255.255.255", &gw, "metric", "1"]).await?;
+    *HOST_ROUTE.lock().unwrap() = Some(host.to_string());
     // Two halves override the default route without deleting it. They go away with the adapter.
     // Gateway 0.0.0.0 means "on-link": the adapter itself is the next hop, whatever address it was given.
     let idx = if_index().await;
@@ -91,9 +94,18 @@ async fn restore_ttl() {
 }
 
 pub async fn teardown(td: &Teardown) {
-    // Routes on the adapter vanish with it. Remove the explicit ones too in case the adapter lingers.
+    // DNS first: the adapter keeps a static resolver after the connection ends unless it is reset, and other
+    // networks may then be sent to a server that no longer answers.
+    let _ = run("netsh", &["interface", "ipv4", "set", "dnsservers", &format!("name={TUN_NAME}"), "dhcp"]).await;
+    let _ = run("netsh", &["interface", "ipv4", "set", "interface", &format!("name={TUN_NAME}"), "metric=auto"]).await;
+    // Routes. They belong to the adapter, but the host route to the phone does not, so it is removed by address.
     let _ = run("route", &["delete", "0.0.0.0", "mask", "128.0.0.0"]).await;
     let _ = run("route", &["delete", "128.0.0.0", "mask", "128.0.0.0"]).await;
+    // The guard is released before awaiting (a std mutex guard must not be held across an await).
+    let host = HOST_ROUTE.lock().unwrap().take();
+    if let Some(h) = host {
+        let _ = run("route", &["delete", &h]).await;
+    }
     if td.v6_blocked {
         let _ = run("netsh", &["interface", "ipv6", "delete", "route", "::/1", "interface=1"]).await;
         let _ = run("netsh", &["interface", "ipv6", "delete", "route", "8000::/1", "interface=1"]).await;

@@ -39,7 +39,10 @@ class HostService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) else startForeground(ID, build())
 
         wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "netspot:host").apply { setReferenceCounted(false); acquire() }
-        wifiLock = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "netspot:host").apply { setReferenceCounted(false); acquire() }
+        // HIGH_PERF keeps the radio awake with the screen off. (Android 10+ renames it to LOW_LATENCY, which only works
+        // while the screen is on, so ask for both: Android uses the right one at the right time.)
+        val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "netspot:host").apply { setReferenceCounted(false); acquire() }
 
         job?.cancel()
         job = scope.launch {

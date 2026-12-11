@@ -138,6 +138,8 @@ fun HotspotScreen(p: Platform, host: HostController, wide: Boolean, onCopy: (Str
         if (st.notice.isNotEmpty()) T(st.notice, 13, NS.accent)
 
         if (st.running) {
+            if (st.warning.isNotEmpty()) WarningCard(st.warning, host)
+            else if (host.batteryOptimized() && p.prefs.get("battery.asked", "") != "1") BatteryCard(p, host)
             ShareCard(st, onCopy)
         } else {
             NsCard(Modifier.fillMaxWidth()) {
@@ -195,6 +197,35 @@ private fun ProblemCard(st: HostState, host: HostController) {
                     if (st.problem == "busy") SmallButton("Open hotspot settings") { host.openSettings("hotspot") }
                     if (st.wifiOff) SmallButton("Enable Wi-Fi", filled = true) { host.openSettings("wifi") }
                 }
+            }
+        }
+    }
+}
+
+/** The phone's own internet stopped. Says why when it can, and what to do. */
+@Composable
+private fun WarningCard(text: String, host: HostController) {
+    NsCard(Modifier.fillMaxWidth(), pad = 14.dp, border = NS.error) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            T("No internet on this phone", 14, NS.error, FontWeight.SemiBold)
+            T(text, 13)
+            if (text.contains("background")) SmallButton("Allow in background", filled = true) { host.openSettings("battery") }
+        }
+    }
+}
+
+/** One-time offer: without it Android may pause the phone's network after a while with the screen off. */
+@Composable
+private fun BatteryCard(p: Platform, host: HostController) {
+    var gone by remember { mutableStateOf(false) }
+    if (gone) return
+    NsCard(Modifier.fillMaxWidth(), pad = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            T("Keep sharing when the screen is off", 14, weight = FontWeight.SemiBold)
+            T("Android can pause the phone's internet after a while with the screen off, and connected computers then lose their connection. Allow NetSpot to run in the background to prevent this.", 12, NS.text2)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallButton("Allow", filled = true) { p.prefs.put("battery.asked", "1"); gone = true; host.openSettings("battery") }
+                SmallButton("Not now") { p.prefs.put("battery.asked", "1"); gone = true }
             }
         }
     }

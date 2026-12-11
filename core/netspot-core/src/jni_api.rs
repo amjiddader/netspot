@@ -44,3 +44,8 @@ pub extern "system" fn Java_com_wansaw_netapp_NetspotCore_syncLists<'l>(
     let report = crate::engine::sync_lists(&dir, &urls);
     out(&mut env, serde_json::to_string(&report).unwrap_or_default())
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_wansaw_netapp_NetspotCore_probeInternet<'l>(_env: JNIEnv<'l>, _this: JObject<'l>, timeout_ms: jni::sys::jlong) -> jni::sys::jlong {
+    crate::engine::probe_internet(timeout_ms.clamp(500, 15_000) as u64)
+}

@@ -39,6 +39,7 @@ pub async fn run() {
     tracing::info!("netspot-helper {} ready", crate::VERSION);
 
     let app = Arc::new(App { active: tokio::sync::Mutex::new(None) });
+    crate::app::spawn_reaper(app.clone());
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
     let a2 = app.clone();
     tokio::spawn(async move {

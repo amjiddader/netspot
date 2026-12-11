@@ -20,6 +20,9 @@ use tracing::{debug, error, info, warn};
 
 use super::{serve_dns, serve_pingable, serve_tcp, serve_udp, ArmedJoinHandle};
 
+/// Packets a single flow may have waiting. Beyond this, packets are dropped instead of blocking other flows.
+const FLOW_QUEUE: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum NatKey {
     Tcp {
@@ -110,7 +113,7 @@ pub async fn run(
 
     for PortForward { host, src, dst } in opts.incoming_udp {
         let tx_to_wg2 = tx_to_wg.clone();
-        let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(4);
+        let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(FLOW_QUEUE);
         tokio::spawn(async move {
             if let Some(src) = src {
                 info!(
@@ -168,7 +171,7 @@ pub async fn run(
             }
             let mut counter : u16 = 1024;
             while let Ok((tcp, from)) = tcps.accept().await {
-                let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(4);
+                let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(FLOW_QUEUE);
 
                 let tx_to_wg3 = tx_to_wg2.clone();
                 let tx_closes3 = tx_closes2.clone();
@@ -357,7 +360,7 @@ pub async fn run(
             hashbrown::hash_map::Entry::Vacant(entry) => {
                 info!("Serving {}", key);
                 let tx_to_wg2 = tx_to_wg.clone();
-                let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(4);
+                let (tx_persocket_fromwg, rx_persocket_fromwg) = channel(FLOW_QUEUE);
                 let k = entry.key().clone();
                 let tx_closes = tx_closes.clone();
                 tokio::spawn(async move {
@@ -412,8 +415,17 @@ pub async fn run(
             }
         };
 
-        if per_socket_sender.send(buf).await.is_err() {
-            error!("Failed to send to a per-socket interface");
+        // Never wait for one flow. A flow that is stuck (for example its upstream connect hangs because the phone's
+        // network is suspended) used to fill its small queue and then block this loop, freezing every device.
+        // A full queue drops the packet, as a congested network would; TCP sends it again.
+        let sent = per_socket_sender.try_send(buf);
+        match sent {
+            Ok(()) => {}
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => debug!("Queue of {key} is full, dropped a packet"),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                // The flow already ended; the next packet starts a new one.
+                table.remove(&key);
+            }
         }
     }
     warn!("Routed stopped: no more incoming packets possible");

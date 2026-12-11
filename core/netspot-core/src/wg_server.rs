@@ -21,6 +21,9 @@ use tokio::sync::mpsc::{Receiver, Sender};
 use tracing::{debug, warn};
 
 pub const MAX_PEERS: usize = 250;
+/// The server sends an empty packet to each device this often. A device that hears nothing for much longer knows the host is gone,
+/// and an idle tunnel does not look dead to the device or to the phone's Wi-Fi.
+pub const KEEPALIVE_SECS: u16 = 25;
 
 pub struct Peer {
     pub slot: u8,
@@ -75,7 +78,7 @@ impl PeerTable {
                 (2..=(MAX_PEERS as u8 + 1)).find(|s| !inner.peers.contains_key(s)).ok_or("host is full")?
             }
         };
-        let tunn = Tunn::new(inner.secret.clone(), PublicKey::from(pubkey), None, None, slot as u32, None)
+        let tunn = Tunn::new(inner.secret.clone(), PublicKey::from(pubkey), None, Some(KEEPALIVE_SECS), slot as u32, None)
             .map_err(|_| "bad key")?;
         let addr = Ipv4Addr::new(netspot_proto::WG_NET[0], netspot_proto::WG_NET[1], netspot_proto::WG_NET[2], slot);
         inner.peers.insert(
@@ -200,8 +203,11 @@ pub async fn run(
                     let _ = sock.send_to(&b, to).await;
                 }
                 for pkt in to_inet {
-                    if tx_fromwg.send(pkt).await.is_err() {
-                        return Ok(());
+                    // Never wait for the router: this loop also runs the handshakes and keepalives of every device.
+                    match tx_fromwg.try_send(pkt) {
+                        Ok(()) => {}
+                        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => debug!("router is busy, dropped a packet"),
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return Ok(()),
                     }
                 }
             }

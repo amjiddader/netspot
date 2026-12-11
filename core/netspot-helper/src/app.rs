@@ -94,7 +94,7 @@ pub async fn handle(cmd: Cmd, app: &Arc<App>) -> Result<Value> {
     match cmd {
         Cmd::Status => {
             let g = app.active.lock().await;
-            Ok(match g.as_ref() {
+            Ok(match g.as_ref().filter(|a| a.alive()) {
                 Some(a) => {
                     let mut v = serde_json::to_value(a.status().await)?;
                     v["ok"] = json!(true);
@@ -148,10 +148,52 @@ pub async fn handle(cmd: Cmd, app: &Arc<App>) -> Result<Value> {
     }
 }
 
-async fn stop_active(a: Active) {
+/// Stops a connection and restores everything it changed. Safe to call twice, and it also works when the tunnel
+/// task is stuck: the task is abandoned after 3 seconds, and the network settings are removed either way.
+pub async fn stop_active(a: Active) {
     a.cancel.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(3), a.task).await;
-    netcfg::teardown(&a.teardown).await;
+    let Active { task, teardown, torn_down, .. } = a;
+    if tokio::time::timeout(Duration::from_secs(3), task).await.is_err() {
+        tracing::warn!("the tunnel did not stop in time; removing its settings anyway");
+    }
+    if !torn_down.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        netcfg::teardown(&teardown).await;
+    }
+}
+
+/// Watches the current connection. When the tunnel ends on its own (the phone went away, the Wi-Fi was changed,
+/// the health check failed) this removes the tunnel, routes, DNS and TTL changes at once, so the computer goes back
+/// to its normal network by itself. Before this existed, those settings stayed behind until the app was closed.
+pub fn spawn_reaper(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        let mut away = 0u32;
+        loop {
+            tick.tick().await;
+            let mut g = app.active.lock().await;
+            let Some(a) = g.as_ref() else { away = 0; continue };
+            let mut why = if a.alive() { None } else { Some("the tunnel ended") };
+            // The user picked another Wi-Fi in the system settings. The tunnel would keep sending to a host that is no
+            // longer reachable and, worse, keep this computer's DNS and routes pointed at it. Three checks in a row
+            // (6 seconds) so a brief reconnect of the same network does not end the connection.
+            if why.is_none() {
+                match wifi::current_ssid().await {
+                    Some(cur) if cur == a.ssid => away = 0,
+                    Some(_) | None => {
+                        away += 1;
+                        if away >= 3 { why = Some("the Wi-Fi network was changed"); }
+                    }
+                }
+            }
+            if let Some(why) = why {
+                if let Some(a) = g.take() {
+                    tracing::info!("{why}; restoring the network");
+                    away = 0;
+                    stop_active(a).await;
+                }
+            }
+        }
+    });
 }
 
 fn gen_keypair() -> Result<(StaticSecret, String)> {
@@ -243,10 +285,11 @@ async fn connect(req: ConnectReq) -> Result<Active> {
             if !req.ipv6 {
                 netcfg::block_ipv6(&mut teardown).await;
             }
+            let dns_ip: Ipv4Addr = en.dns.parse().unwrap_or(Ipv4Addr::new(10, 77, 0, 1));
             let params = tunnel::WgParams { secret, server: PublicKey::from(server), endpoint: SocketAddr::new(gw.into(), port) };
             let (c, cn) = (cancel.clone(), counters.clone());
             tokio::spawn(async move {
-                if let Err(e) = tunnel::run_wireguard(dev, params, tun_mtu, c, cn).await {
+                if let Err(e) = tunnel::run_wireguard(dev, params, tun_mtu, c, cn, dns_ip).await {
                     tracing::warn!("tunnel ended: {e}");
                 }
             })
@@ -277,6 +320,7 @@ async fn connect(req: ConnectReq) -> Result<Active> {
         bail!("the tunnel could not start");
     }
     Ok(Active {
+        torn_down: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         cancel,
         ssid: req.ssid,
         host: gw.to_string(),

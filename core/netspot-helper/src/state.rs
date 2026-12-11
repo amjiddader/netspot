@@ -11,6 +11,8 @@ use crate::netcfg::Teardown;
 use crate::tunnel::Counters;
 
 pub struct Active {
+    /// Set once the network settings of this connection have been restored. Teardown runs exactly once.
+    pub torn_down: Arc<std::sync::atomic::AtomicBool>,
     pub cancel: CancellationToken,
     pub ssid: String,
     pub host: String,
@@ -38,6 +40,11 @@ pub struct StatusOut {
 }
 
 impl Active {
+    /// True while the tunnel task is still running.
+    pub fn alive(&self) -> bool {
+        !self.task.is_finished()
+    }
+
     pub async fn status(&self) -> StatusOut {
         let (ttl, hop_limit) = crate::netcfg::ttl_values().await;
         StatusOut {

@@ -180,6 +180,25 @@ impl DnsPolicy for Policy {
     }
 }
 
+/// Created once per process. Restarting the engine (for example after the phone lost its network) keeps the same key
+/// and the same enrolled devices, so devices carry on without enrolling again.
+struct Identity {
+    table: Arc<PeerTable>,
+    public_key: String,
+}
+
+fn identity() -> Option<&'static Identity> {
+    static I: OnceLock<Option<Identity>> = OnceLock::new();
+    I.get_or_init(|| {
+        let mut secret_bytes = [0u8; 32];
+        getrandom::getrandom(&mut secret_bytes).ok()?;
+        let secret = StaticSecret::from(secret_bytes);
+        let public_key = base64::engine::general_purpose::STANDARD.encode(PublicKey::from(&secret).as_bytes());
+        Some(Identity { table: PeerTable::new(secret), public_key })
+    })
+    .as_ref()
+}
+
 struct Running {
     rt: tokio::runtime::Runtime,
     shared: Arc<Shared>,
@@ -223,18 +242,14 @@ pub fn start(cfg: Config) -> Status {
         Err(e) => return err_status(format!("runtime: {e}")),
     };
 
-    let mut secret_bytes = [0u8; 32];
-    if getrandom::getrandom(&mut secret_bytes).is_err() {
-        return err_status("no randomness");
-    }
-    let secret = StaticSecret::from(secret_bytes);
-    let public_key = base64::engine::general_purpose::STANDARD.encode(PublicKey::from(&secret).as_bytes());
+    let Some(id) = identity() else { return err_status("no randomness") };
+    let public_key = id.public_key.clone();
 
     if !cfg.cache_dir.is_empty() && !cfg.list_urls.is_empty() {
         crate::lists::load_cached(blocklist(), &PathBuf::from(&cfg.cache_dir), &cfg.list_urls);
     }
 
-    let table = if wg_enabled { Some(PeerTable::new(secret)) } else { None };
+    let table = if wg_enabled { Some(id.table.clone()) } else { None };
     let stats = Arc::new(Stats::default());
     let shared = Arc::new(Shared {
         name: cfg.name.clone(),
@@ -313,6 +328,25 @@ pub fn status() -> Status {
             error: String::new(),
         },
     }
+}
+
+/// Opens a TCP connection to a well-known address on the phone's own internet. Used by the phone-side watchdog.
+/// Returns the time it took in milliseconds, or -1 when neither address answered within `timeout_ms`.
+/// Blocks the calling thread for at most about `timeout_ms`.
+pub fn probe_internet(timeout_ms: u64) -> i64 {
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(_) => return -1,
+    };
+    rt.block_on(async {
+        let t = std::time::Instant::now();
+        // Cloudflare and Google resolvers, addressed by IP so a broken DNS cannot hide a working network.
+        async fn reach(a: SocketAddr, ms: u64) -> bool {
+            tokio::time::timeout(Duration::from_millis(ms), tokio::net::TcpStream::connect(a)).await.map(|r| r.is_ok()).unwrap_or(false)
+        }
+        let (a, b) = tokio::join!(reach(([1, 1, 1, 1], 443).into(), timeout_ms), reach(([8, 8, 8, 8], 443).into(), timeout_ms));
+        if a || b { t.elapsed().as_millis() as i64 } else { -1 }
+    })
 }
 
 /// Downloads the lists and reloads the blocklist. Blocks the calling thread.

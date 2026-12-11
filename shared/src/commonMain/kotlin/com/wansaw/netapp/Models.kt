@@ -57,6 +57,8 @@ data class HostState(
     val error: String = "",
     /** Not an error: for example "this phone ignored the custom name". */
     val notice: String = "",
+    /** The phone's own internet stopped working while sharing. Shown on the screen and in the notification. */
+    val warning: String = "",
     /** What stopped the start: "" (nothing special), "wifi_off" or "busy" (the system hotspot or Wi-Fi Direct is using Wi-Fi). */
     val problem: String = "",
     /** Wi-Fi is switched off right now. Only filled in after a failed start. */
@@ -89,6 +91,8 @@ interface HostController {
     val androidInfo: String
     val defaultSsid: String
     fun suggestPassword(): String
+    /** True when Android may still pause the app's network in the background (battery optimisation is on for it). */
+    fun batteryOptimized(): Boolean
     /** Opens a system screen where the user fixes a [HostState.problem]: "wifi" (Wi-Fi switch) or "hotspot" (mobile hotspot). */
     fun openSettings(what: String)
     /** Called every second while a problem is shown, so the message disappears once the user turned Wi-Fi on. */

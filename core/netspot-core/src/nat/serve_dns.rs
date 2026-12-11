@@ -115,7 +115,7 @@ pub async fn handle(buf: BytesMut, policy: Option<SharedPolicy>) -> Option<Bytes
         }
         DnsAction::Resolve { upstream: None, .. } => {
             let mut reply = query.clone().into_reply();
-            match tokio::net::lookup_host(format!("{name}:0")).await {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), tokio::net::lookup_host(format!("{name}:0"))).await.unwrap_or_else(|_| Err(std::io::Error::other("lookup timed out"))) {
                 Ok(addrs) => {
                     for a in addrs {
                         match (a, q.qtype) {

@@ -17,6 +17,8 @@ use tracing::{debug, trace, warn};
 use super::channelized_smoltcp_device::ChannelizedDevice;
 
 const DANGLE_TIME_SECONDS: u64 = 10;
+/// An upstream connect that takes longer is given up, so a dead network cannot hold a flow (and its client) for minutes.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub enum ServeTcpMode {
     Outgoing,
@@ -129,7 +131,10 @@ pub async fn serve_tcp(
 
     let mut tcp = match mode {
         ServeTcpMode::Outgoing => {
-            let tcp_ret = TcpStream::connect(target_addr).await;
+            let tcp_ret = match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_addr)).await {
+                Ok(r) => r,
+                Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "connect timed out")),
+            };
             let tcp = match tcp_ret {
                 Ok(x) => x,
                 Err(e) => {

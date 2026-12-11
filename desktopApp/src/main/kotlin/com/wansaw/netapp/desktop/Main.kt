@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +34,8 @@ import com.wansaw.netapp.ui.NetspotApp
 import com.wansaw.netapp.ui.T
 import com.wansaw.netapp.ui.VpnPill
 import java.awt.Toolkit
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.datatransfer.StringSelection
 import java.io.File
 
@@ -69,6 +72,16 @@ fun main() = application {
         }
     }
 
+    // Closing NetSpot ends the connection and puts the computer's network back as it was. Without this the tunnel,
+    // routes and DNS stayed in place after the window closed and other Wi-Fi networks stopped working.
+    val scope = rememberCoroutineScope()
+    fun quit() {
+        scope.launch {
+            withTimeoutOrNull(8_000) { if (client.state.value.connected) client.disconnect() }
+            exitApplication()
+        }
+    }
+
     var trayOn by remember { mutableStateOf(prefs.get("sys.tray", "false") == "true") }
     var windowOpen by remember { mutableStateOf(true) }
     val canTray = isTraySupported && trayOn
@@ -79,13 +92,13 @@ fun main() = application {
             onAction = { windowOpen = true },
             menu = {
                 Item("Open NetSpot", onClick = { windowOpen = true })
-                Item("Quit", onClick = ::exitApplication)
+                Item("Quit", onClick = { quit() })
             },
         )
     }
 
     Window(
-        onCloseRequest = { if (canTray) windowOpen = false else exitApplication() },
+        onCloseRequest = { if (canTray) windowOpen = false else quit() },
         visible = windowOpen,
         title = "NetSpot",
         icon = logoPainter(),

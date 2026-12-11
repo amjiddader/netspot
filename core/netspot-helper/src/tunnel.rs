@@ -41,8 +41,30 @@ pub struct WgParams {
     pub endpoint: SocketAddr,
 }
 
+/// How often the desktop checks that traffic really gets out through the phone, while the tunnel is otherwise idle.
+const HEALTH_EVERY: Duration = Duration::from_secs(30);
+/// After this many failed checks in a row the tunnel is torn down and set up again.
+const HEALTH_FAILS: u32 = 3;
+
+/// Sends a tiny DNS query to the resolver inside the tunnel (the NetSpot host answers it from the phone's own internet).
+/// A reply proves the whole path works: this computer, the Wi-Fi link, the phone, and the phone's mobile data.
+/// It also keeps the Wi-Fi link and the phone's radio awake, which an idle connection does not.
+pub async fn tunnel_alive(dns_ip: Ipv4Addr) -> bool {
+    use tokio::net::UdpSocket;
+    // A fixed query for "example.com" type A. The answer is not used, only that one arrives.
+    const QUERY: [u8; 29] = [
+        0x4e, 0x53, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0, 0x00, 0x01, 0x00, 0x01,
+    ];
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else { return false };
+    if sock.connect((dns_ip, 53)).await.is_err() || sock.send(&QUERY).await.is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    matches!(tokio::time::timeout(Duration::from_secs(6), sock.recv(&mut buf)).await, Ok(Ok(n)) if n >= 12 && buf[0] == 0x4e && buf[1] == 0x53)
+}
+
 /// Runs until `cancel` fires or the host stops answering for too long.
-pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel: CancellationToken, counters: Arc<Counters>) -> Result<()> {
+pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel: CancellationToken, counters: Arc<Counters>, dns_ip: Ipv4Addr) -> Result<()> {
     let mut tunn = Tunn::new(p.secret, p.server, None, Some(25), 1, None).map_err(|e| anyhow!("wireguard: {e}"))?;
     let udp = UdpSocket::bind("0.0.0.0:0").await?;
     udp.connect(p.endpoint).await?;
@@ -51,6 +73,11 @@ pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel:
     let mut from_tun = vec![0u8; mtu as usize + 64];
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut last_rx = std::time::Instant::now();
+    let mut health = tokio::time::interval(HEALTH_EVERY);
+    health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    health.tick().await; // the first tick fires at once
+    let (health_tx, mut health_rx) = tokio::sync::mpsc::channel::<bool>(2);
+    let mut failed_checks = 0u32;
 
     if let TunnResult::WriteToNetwork(b) = tunn.format_handshake_initiation(&mut out, false) {
         udp.send(b).await?;
@@ -58,8 +85,23 @@ pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel:
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
+            _ = health.tick() => {
+                // Runs beside the loop so a slow answer never delays packets.
+                let tx = health_tx.clone();
+                tokio::spawn(async move { let _ = tx.send(tunnel_alive(dns_ip).await).await; });
+            }
+            Some(ok) = health_rx.recv() => {
+                if ok { failed_checks = 0 } else {
+                    failed_checks += 1;
+                    tracing::warn!("health check {failed_checks}/{HEALTH_FAILS} failed");
+                    // Ask the host to confirm the session; if the phone just woke up this brings the path back at once.
+                    if let TunnResult::WriteToNetwork(b) = tunn.format_handshake_initiation(&mut out, true) { let _ = udp.send(b).await; }
+                    if failed_checks >= HEALTH_FAILS { bail!("the connection through the phone stopped working"); }
+                }
+            }
             _ = tick.tick() => {
-                if last_rx.elapsed() > Duration::from_secs(120) {
+                // The host sends a keepalive every 25 s, so 90 s of silence means the phone or the Wi-Fi link is gone.
+                if last_rx.elapsed() > Duration::from_secs(90) {
                     bail!("the NetSpot host stopped answering");
                 }
                 match tunn.update_timers(&mut out) {

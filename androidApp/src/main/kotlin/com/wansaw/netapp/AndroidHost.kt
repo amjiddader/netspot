@@ -33,6 +33,8 @@ class AndroidHost(private val app: Context) : HostController {
     private val localSystem = LocalHotspot(app, custom = false)
     private val direct = DirectHotspot(app)
     private var active: Hotspot? = null
+    private val watchdog = Watchdog(app) { text -> _state.update { it.copy(warning = text) } }
+    private var watchdogJob: kotlinx.coroutines.Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(HostState())
     override val state: StateFlow<HostState> = _state
@@ -74,9 +76,17 @@ class AndroidHost(private val app: Context) : HostController {
     private val wifiManager get() = app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
     private fun wifiOn(): Boolean = runCatching { wifiManager.isWifiEnabled }.getOrDefault(true)
 
+    override fun batteryOptimized(): Boolean {
+        val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        return !pm.isIgnoringBatteryOptimizations(app.packageName)
+    }
+
     override fun openSettings(what: String) {
         val tries = buildList {
-            if (what == "wifi") {
+            if (what == "battery") {
+                add(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${app.packageName}")))
+                add(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } else if (what == "wifi") {
                 if (Build.VERSION.SDK_INT >= 30) add(Intent(android.provider.Settings.Panel.ACTION_WIFI))
                 add(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
             } else {
@@ -157,12 +167,15 @@ class AndroidHost(private val app: Context) : HostController {
                 delay(1500)
             }
         }
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch { watchdog.run() }
         // Refresh block lists in the background; the cached copy is already loaded.
         if (o.blockAds && o.listUrls.isNotEmpty()) scope.launch { syncLists(o.listUrls) }
     }
 
     override suspend fun stop() {
         poller?.cancel()
+        watchdogJob?.cancel()
         withContext(Dispatchers.IO) { NetspotCore.stop() }
         active?.stop()
         active = null
@@ -203,7 +216,8 @@ class AndroidHost(private val app: Context) : HostController {
         }
         lastRx = s.rx; lastTx = s.tx; lastAt = now
         val modeName = when (s.mode) { "auto" -> "Auto"; "wireguard" -> "WireGuard"; "socks5" -> "SOCKS5"; "http" -> "HTTP"; else -> s.mode }
-        lastText = "$modeName on ${s.port} | Devices ${s.devices}\nSpeed Up ${formatSpeed(upBps)} | Down ${formatSpeed(downBps)}"
+        lastText = "$modeName on ${s.port} | Devices ${s.devices}\n" +
+            if (s.warning.isNotEmpty()) "No internet on this phone" else "Speed Up ${formatSpeed(upBps)} | Down ${formatSpeed(downBps)}"
         return lastText
     }
 
