@@ -108,7 +108,11 @@ fun ConnectScreen(p: Platform, client: ClientController, wide: Boolean, onMessag
                     busy = true
                     val err = client.connect(opts)
                     busy = false
-                    if (err != null) onMessage(err)
+                    if (err != null) {
+                        // The system no longer has the password (profile removed), so ask for it again.
+                        if (err.contains("needs a password")) p.prefs.put("known.${sel.ssid}", "0")
+                        onMessage(err)
+                    }
                 }
             }
         }
@@ -185,7 +189,12 @@ private fun ConnectForm(m: Modifier, p: Platform, net: WifiNet, verified: Boolea
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CardTitle("Connect to ${net.ssid}", if (verified) "NetSpot host detected on this network" else null, Lucide.Wifi)
             if (net.secured && !net.connected) {
-                Field("Password", pass, { pass = it }, secret = true, error = passError, placeholder = "Network password")
+                val saved = p.prefs.get("known.${net.ssid}", "") == "1"
+                Field(
+                    if (saved) "Password (saved)" else "Password", pass, { pass = it }, secret = true, error = passError,
+                    placeholder = if (saved) "Saved. Leave empty to use it" else "Network password",
+                )
+                if (saved) T("The saved password is used when this stays empty. Type a new one to replace it.", 12, NS.text2)
             }
             val names = dnsProviders.map { it.first }
             Dropdown("DNS Provider", names, dnsIdx, { dnsIdx = it })

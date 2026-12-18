@@ -78,6 +78,7 @@ pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel:
     health.tick().await; // the first tick fires at once
     let (health_tx, mut health_rx) = tokio::sync::mpsc::channel::<bool>(2);
     let mut failed_checks = 0u32;
+    let mut last_tick = std::time::SystemTime::now();
 
     if let TunnResult::WriteToNetwork(b) = tunn.format_handshake_initiation(&mut out, false) {
         udp.send(b).await?;
@@ -100,6 +101,15 @@ pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel:
                 }
             }
             _ = tick.tick() => {
+                // A gap this long between 250 ms ticks means the computer slept. Some platforms count sleep time in
+                // `Instant`, so without this the 90 s check below would end the tunnel the moment the lid opens.
+                let now = std::time::SystemTime::now();
+                if now.duration_since(last_tick).map(|d| d > Duration::from_secs(5)).unwrap_or(true) {
+                    last_rx = std::time::Instant::now();
+                    failed_checks = 0;
+                    if let TunnResult::WriteToNetwork(b) = tunn.format_handshake_initiation(&mut out, true) { let _ = udp.send(b).await; }
+                }
+                last_tick = now;
                 // The host sends a keepalive every 25 s, so 90 s of silence means the phone or the Wi-Fi link is gone.
                 if last_rx.elapsed() > Duration::from_secs(90) {
                     bail!("the NetSpot host stopped answering");
@@ -115,7 +125,12 @@ pub async fn run_wireguard(dev: tun::AsyncDevice, p: WgParams, mtu: u16, cancel:
                 }
             }
             r = udp.recv(&mut from_net) => {
-                let n = r?;
+                // While the Wi-Fi is down or just coming back, a connected UDP socket reports errors such as "connection
+                // refused" or "network unreachable". They are temporary; the silence check decides when to give up.
+                let n = match r {
+                    Ok(n) => n,
+                    Err(_) => { tokio::time::sleep(Duration::from_millis(200)).await; continue; }
+                };
                 last_rx = std::time::Instant::now();
                 counters.rx.fetch_add(n as u64, Ordering::Relaxed);
                 let mut res = tunn.decapsulate(None, &from_net[..n], &mut out);

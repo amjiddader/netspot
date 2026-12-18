@@ -7,6 +7,7 @@ use std::time::Instant;
 use serde::Serialize;
 use tun2proxy::CancellationToken;
 
+use crate::app::ConnectReq;
 use crate::netcfg::Teardown;
 use crate::tunnel::Counters;
 
@@ -22,6 +23,8 @@ pub struct Active {
     pub counters: Arc<Counters>,
     pub teardown: Teardown,
     pub task: tokio::task::JoinHandle<()>,
+    /// What the user asked for, kept so a lost connection can be rebuilt the same way.
+    pub req: ConnectReq,
 }
 
 #[derive(Serialize, Default)]

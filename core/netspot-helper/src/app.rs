@@ -30,7 +30,7 @@ pub enum Cmd {
     Forget { ssid: String },
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct ConnectReq {
     ssid: String,
     #[serde(default)]
@@ -161,39 +161,96 @@ pub async fn stop_active(a: Active) {
     }
 }
 
-/// Watches the current connection. When the tunnel ends on its own (the phone went away, the Wi-Fi was changed,
-/// the health check failed) this removes the tunnel, routes, DNS and TTL changes at once, so the computer goes back
-/// to its normal network by itself. Before this existed, those settings stayed behind until the app was closed.
+/// Why the reaper wants to end the current connection.
+enum Ending {
+    /// The user joined another Wi-Fi in the system settings. Do not fight that choice.
+    Moved,
+    /// The tunnel died or the link was lost (sleep, screen lock, the phone's radio napping). Bring it back.
+    Lost(&'static str),
+}
+
+/// Watches the current connection. When the user moved to another Wi-Fi it restores the normal network at once.
+/// When the tunnel or the Wi-Fi link was lost (typically after the computer slept or the screen locked) it restores the
+/// network and then rebuilds the same connection by itself, retrying for a few minutes, so a running download survives.
 pub fn spawn_reaper(app: Arc<App>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut away = 0u32;
+        let mut last = std::time::SystemTime::now();
         loop {
             tick.tick().await;
+            // The wall clock jumps forward over a sleep. Right after waking, the Wi-Fi is still reassociating, so the
+            // "away" count starts again instead of ending the connection.
+            let now = std::time::SystemTime::now();
+            let resumed = now.duration_since(last).map(|d| d > Duration::from_secs(10)).unwrap_or(true);
+            last = now;
             let mut g = app.active.lock().await;
             let Some(a) = g.as_ref() else { away = 0; continue };
-            let mut why = if a.alive() { None } else { Some("the tunnel ended") };
-            // The user picked another Wi-Fi in the system settings. The tunnel would keep sending to a host that is no
-            // longer reachable and, worse, keep this computer's DNS and routes pointed at it. Three checks in a row
-            // (6 seconds) so a brief reconnect of the same network does not end the connection.
+            if resumed {
+                away = 0;
+            }
+            let mut why = if a.alive() { None } else { Some(Ending::Lost("the tunnel ended")) };
             if why.is_none() {
                 match wifi::current_ssid().await {
                     Some(cur) if cur == a.ssid => away = 0,
-                    Some(_) | None => {
+                    Some(_) => {
+                        // Three checks in a row (6 seconds) so a brief reconnect does not end the connection.
                         away += 1;
-                        if away >= 3 { why = Some("the Wi-Fi network was changed"); }
+                        if away >= 3 { why = Some(Ending::Moved); }
+                    }
+                    None => {
+                        // No network at all: the link is down or still coming back. Allow about a minute.
+                        away += 1;
+                        if away >= 30 { why = Some(Ending::Lost("the Wi-Fi link was lost")); }
                     }
                 }
             }
-            if let Some(why) = why {
-                if let Some(a) = g.take() {
-                    tracing::info!("{why}; restoring the network");
-                    away = 0;
-                    stop_active(a).await;
+            let Some(why) = why else { continue };
+            let Some(old) = g.take() else { continue };
+            away = 0;
+            let req = old.req.clone();
+            match why {
+                Ending::Moved => {
+                    tracing::info!("the Wi-Fi network was changed; restoring the network");
+                    stop_active(old).await;
+                }
+                Ending::Lost(reason) => {
+                    tracing::info!("{reason}; restoring the network and reconnecting");
+                    stop_active(old).await;
+                    drop(g);
+                    reconnect(&app, req).await;
+                    last = std::time::SystemTime::now();
                 }
             }
         }
     });
+}
+
+/// Rebuilds a lost connection. Each attempt takes the lock, so a manual Connect or Disconnect from the user wins:
+/// if something else became active in the meantime, this stops trying.
+async fn reconnect(app: &Arc<App>, req: ConnectReq) {
+    // The stored Wi-Fi profile already holds the password, so it is not kept in memory for the retries.
+    let mut req = req;
+    req.password.clear();
+    let mut wait = 3u64;
+    for attempt in 1..=12 {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        wait = (wait * 2).min(30);
+        let mut g = app.active.lock().await;
+        if g.is_some() {
+            return;
+        }
+        match connect(req.clone()).await {
+            Ok(active) => {
+                tracing::info!("reconnected after {attempt} attempt(s)");
+                *g = Some(active);
+                return;
+            }
+            Err(e) => tracing::warn!("reconnect attempt {attempt} failed: {e}"),
+        }
+    }
+    tracing::warn!("giving up on reconnecting");
 }
 
 fn gen_keypair() -> Result<(StaticSecret, String)> {
@@ -322,7 +379,7 @@ async fn connect(req: ConnectReq) -> Result<Active> {
     Ok(Active {
         torn_down: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         cancel,
-        ssid: req.ssid,
+        ssid: req.ssid.clone(),
         host: gw.to_string(),
         port,
         mode: display_mode.into(),
@@ -330,6 +387,7 @@ async fn connect(req: ConnectReq) -> Result<Active> {
         counters,
         teardown,
         task,
+        req,
     })
 }
 
